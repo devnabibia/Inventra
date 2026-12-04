@@ -238,3 +238,43 @@ func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+
+func TestProductionRequiresStrongAPIKey(t *testing.T) {
+	if err := validateRuntimeConfig("production", ""); err == nil {
+		t.Fatal("production accepted an empty API key")
+	}
+	if err := validateRuntimeConfig("production", "short"); err == nil {
+		t.Fatal("production accepted a short API key")
+	}
+	if err := validateRuntimeConfig("production", "0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatalf("valid production key rejected: %v", err)
+	}
+	if err := validateRuntimeConfig("development", ""); err != nil {
+		t.Fatalf("development should allow no API key: %v", err)
+	}
+}
+
+func TestHealthIncludesDatabaseReadinessAndSecurityHeaders(t *testing.T) {
+	c := newTestClient(t, "")
+	resp, err := http.Get(c.base + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health status = %d, want 200", resp.StatusCode)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing security headers: %#v", resp.Header)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "ok" || body["database"] != "ok" {
+		t.Fatalf("unexpected health response: %#v", body)
+	}
+}
