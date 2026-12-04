@@ -140,7 +140,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /reports/low-stock", wrap(s.lowStock))
 	mux.HandleFunc("GET /reports/inventory-valuation", wrap(s.inventoryValuation))
 
-	return recoverMW(logMW(s.authMW(mux)))
+	return securityHeaders(recoverMW(logMW(s.authMW(mux))))
 }
 
 // ---------------------------------------------------------------- middleware
@@ -208,7 +208,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              getenv("ADDR", ":8080"),
-		Handler:           newServer(db, os.Getenv("API_KEY")).routes(),
+		Handler:           newServer(db, apiKey).routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
