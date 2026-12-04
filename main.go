@@ -109,7 +109,13 @@ func newServer(db *sql.DB, apiKey string) *Server { return &Server{db: db, apiKe
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		_ = writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := s.db.PingContext(ctx); err != nil {
+			_ = writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy", "database": "unavailable"})
+			return
+		}
+		_ = writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "database": "ok"})
 	})
 
 	mux.HandleFunc("POST /branches", wrap(s.createBranch))
@@ -190,6 +196,23 @@ func recoverMW(next http.Handler) http.Handler {
 	})
 }
 
+func validateRuntimeConfig(appEnv, apiKey string) error {
+	if appEnv == "production" && len(apiKey) < 32 {
+		return errors.New("production requires API_KEY to contain at least 32 characters")
+	}
+	return nil
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ---------------------------------------------------------------- main
 
 func getenv(k, def string) string {
@@ -200,6 +223,10 @@ func getenv(k, def string) string {
 }
 
 func main() {
+	apiKey := os.Getenv("API_KEY")
+	if err := validateRuntimeConfig(os.Getenv("APP_ENV"), apiKey); err != nil {
+		log.Fatal(err)
+	}
 	db, err := openDB(getenv("DB_PATH", "inventory.db"))
 	if err != nil {
 		log.Fatalf("open database: %v", err)
