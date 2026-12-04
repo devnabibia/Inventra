@@ -39,7 +39,7 @@ The API listens on `http://localhost:8080` by default.
 |---|---|---|
 | `ADDR` | `:8080` | HTTP listen address |
 | `DB_PATH` | `inventory.db` | SQLite database path |
-| `API_KEY` | empty | When set, require `X-API-Key` on every route except `/health` |
+| `API_KEY` | empty | When set, require `X-API-Key` on every route except `/health` |\n| `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
 
@@ -50,7 +50,7 @@ docker build -t touchin .
 docker run --rm -p 8080:8080 -v touchin-data:/data touchin
 ```
 
-Check service health:
+For production, set `APP_ENV=production` and provide a randomly generated `API_KEY` with at least 32 characters. The service refuses to start in production mode with a missing or weak key. The `/health` endpoint checks database connectivity and returns HTTP 503 when the database is unavailable.\n\nCheck service health:
 
 ```bash
 curl http://localhost:8080/health
@@ -95,4 +95,4 @@ The current API is a single-tenant API protected optionally by one shared API ke
 
 ## Quality checks
 
-GitHub Actions runs formatting checks, race-enabled tests and a compile check on pushes and pull requests.
+GitHub Actions runs race-enabled tests and a compile check on pushes and pull requests. HTTP responses include baseline security headers.
