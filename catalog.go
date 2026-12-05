@@ -25,16 +25,16 @@ func scanBranch(sc scanner) (*Branch, error) {
 	return &b, err
 }
 
-func getBranch(q dbtx, id int64) (*Branch, error) {
-	b, err := scanBranch(q.QueryRow(`SELECT `+branchCols+` FROM branches WHERE id = ?`, id))
+func getBranch(q dbtx, id, tenantID int64) (*Branch, error) {
+	b, err := scanBranch(q.QueryRow(`SELECT `+branchCols+` FROM branches WHERE id = ? AND tenant_id = ?`, id, tenantID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusNotFound, "branch %d not found", id)
 	}
 	return b, err
 }
 
-func activeBranch(q dbtx, id int64) (*Branch, error) {
-	b, err := getBranch(q, id)
+func activeBranch(q dbtx, id, tenantID int64) (*Branch, error) {
+	b, err := getBranch(q, id, tenantID)
 	if err == nil && !b.IsActive {
 		return nil, errf(http.StatusConflict, "branch %d is inactive", id)
 	}
@@ -57,13 +57,13 @@ func (s *Server) createBranch(w http.ResponseWriter, r *http.Request) error {
 	if in.Name == "" {
 		return errf(http.StatusUnprocessableEntity, "name is required")
 	}
-	res, err := s.db.Exec(`INSERT INTO branches(code, name, address) VALUES (?, ?, ?)`,
-		in.Code, in.Name, in.Address)
+	res, err := s.db.Exec(`INSERT INTO branches(code, name, address, tenant_id) VALUES (?, ?, ?, ?)`,
+		in.Code, in.Name, in.Address, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
 	id, _ := res.LastInsertId()
-	b, err := getBranch(s.db, id)
+	b, err := getBranch(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -77,6 +77,7 @@ func (s *Server) listBranches(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	if activeOnly {
 		wh.add("is_active = 1")
 	}
@@ -129,7 +130,7 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 	if in.IsActive != nil {
 		set.add("is_active", *in.IsActive)
 	}
-	if err := set.apply(s.db, "branches", id); err != nil {
+	if err := set.apply(s.db, "branches", id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
 	b, err := getBranch(s.db, id)
@@ -164,16 +165,16 @@ func scanProduct(sc scanner) (*Product, error) {
 	return &p, err
 }
 
-func getProduct(q dbtx, id int64) (*Product, error) {
-	p, err := scanProduct(q.QueryRow(`SELECT `+productCols+` FROM products WHERE id = ?`, id))
+func getProduct(q dbtx, id, tenantID int64) (*Product, error) {
+	p, err := scanProduct(q.QueryRow(`SELECT `+productCols+` FROM products WHERE id = ? AND tenant_id = ?`, id, tenantID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusNotFound, "product %d not found", id)
 	}
 	return p, err
 }
 
-func activeProduct(q dbtx, id int64) (*Product, error) {
-	p, err := getProduct(q, id)
+func activeProduct(q dbtx, id, tenantID int64) (*Product, error) {
+	p, err := getProduct(q, id, tenantID)
 	if err == nil && !p.IsActive {
 		return nil, errf(http.StatusConflict, "product %d is inactive", id)
 	}
@@ -207,9 +208,9 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 	case reorder < 0:
 		return errf(http.StatusUnprocessableEntity, "reorder_level must be >= 0")
 	}
-	res, err := s.db.Exec(`INSERT INTO products(sku, name, category, unit_price_cents, cost_price_cents, reorder_level)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		in.SKU, in.Name, in.Category, toCents(in.UnitPrice), toCents(in.CostPrice), reorder)
+	res, err := s.db.Exec(`INSERT INTO products(sku, name, category, unit_price_cents, cost_price_cents, reorder_level, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		in.SKU, in.Name, in.Category, toCents(in.UnitPrice), toCents(in.CostPrice), reorder, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -234,6 +235,7 @@ func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
 		wh.add(`(name LIKE ? ESCAPE '\' OR sku LIKE ? ESCAPE '\')`, like, like)
@@ -315,7 +317,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) error {
 	if in.IsActive != nil {
 		set.add("is_active", *in.IsActive)
 	}
-	if err := set.apply(s.db, "products", id); err != nil {
+	if err := set.apply(s.db, "products", id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
 	p, err := getProduct(s.db, id)
@@ -334,7 +336,7 @@ func (s *Server) deactivateProduct(w http.ResponseWriter, r *http.Request) error
 	if _, err := getProduct(s.db, id); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`UPDATE products SET is_active = 0 WHERE id = ?`, id); err != nil {
+	if _, err := s.db.Exec(`UPDATE products SET is_active = 0 WHERE id = ? AND tenant_id = ?`, id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
