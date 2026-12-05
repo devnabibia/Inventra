@@ -77,7 +77,8 @@
     busy = true; error = '';
     try {
       const path = authMode === 'register' ? '/auth/register' : '/auth/login';
-      const payload = await api(path, { method: 'POST', body: JSON.stringify(authForm) });
+      const credentials = authMode === 'register' ? authForm : { email: authForm.email, password: authForm.password };
+      const payload = await api(path, { method: 'POST', body: JSON.stringify(credentials) });
       token = payload.token;
       user = payload.user;
       localStorage.setItem('touchin_token', token);
