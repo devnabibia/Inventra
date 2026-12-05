@@ -83,6 +83,20 @@ CREATE TABLE IF NOT EXISTS sale_items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_sale ON sale_items(sale_id);
 CREATE INDEX IF NOT EXISTS idx_items_product ON sale_items(product_id);
+CREATE TABLE IF NOT EXISTS cashier_shifts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, branch_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed')),
+ opening_float_cents INTEGER NOT NULL DEFAULT 0 CHECK(opening_float_cents >= 0),
+ closing_count_cents INTEGER CHECK(closing_count_cents IS NULL OR closing_count_cents >= 0),
+ opened_at TEXT NOT NULL, closed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cashier_one_open_shift ON cashier_shifts(tenant_id,user_id) WHERE status='open';
+CREATE TABLE IF NOT EXISTS sale_payments (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, sale_id INTEGER NOT NULL,
+ cashier_shift_id INTEGER, method TEXT NOT NULL CHECK(method IN ('cash','mpesa','card')),
+ amount_cents INTEGER NOT NULL CHECK(amount_cents > 0), reference TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments(tenant_id,sale_id);
 `
 
 func openDB(path string) (*sql.DB, error) {
@@ -162,6 +176,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /stock/adjust", wrap(s.adjustStock))
 	mux.HandleFunc("POST /stock/transfer", wrap(s.transferStock))
 	mux.HandleFunc("GET /stock/movements", wrap(s.listMovements))
+
+	mux.HandleFunc("GET /pos/shifts/current", wrap(s.currentCashierShift))
+	mux.HandleFunc("POST /pos/shifts", wrap(s.openCashierShift))
+	mux.HandleFunc("POST /pos/shifts/{id}/close", wrap(s.closeCashierShift))
 
 	mux.HandleFunc("POST /sales", wrap(s.createSale))
 	mux.HandleFunc("GET /sales", wrap(s.listSales))
