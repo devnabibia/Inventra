@@ -166,17 +166,52 @@ func (s *Server) routes() http.Handler {
 
 // ---------------------------------------------------------------- middleware
 
-func (s *Server) authMW(next http.Handler) http.Handler {
-	if s.apiKey == "" {
-		return next
+type requestIdentityKey struct{}
+
+func tenantIDFromRequest(r *http.Request) int64 {
+	if id, ok := r.Context().Value(requestIdentityKey{}).(authIdentity); ok {
+		return id.TenantID
 	}
+	return 1
+}
+
+func roleFromRequest(r *http.Request) string {
+	if id, ok := r.Context().Value(requestIdentityKey{}).(authIdentity); ok {
+		return id.Role
+	}
+	return "owner" // legacy API-key and local development compatibility
+}
+
+func (s *Server) authMW(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := []byte(r.Header.Get("X-API-Key"))
-		if r.URL.Path != "/health" && !strings.HasPrefix(r.URL.Path, "/auth/") && subtle.ConstantTimeCompare(got, []byte(s.apiKey)) != 1 {
-			_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or missing API key"})
+		if r.URL.Path == "/health" || strings.HasPrefix(r.URL.Path, "/auth/") {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+
+		header := strings.TrimSpace(r.Header.Get("Authorization"))
+		if strings.HasPrefix(header, "Bearer ") {
+			identity, err := s.identityFromRequest(r)
+			if err != nil {
+				_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired session"})
+				return
+			}
+			ctx := context.WithValue(r.Context(), requestIdentityKey{}, *identity)
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+
+		if s.apiKey != "" {
+			got := []byte(r.Header.Get("X-API-Key"))
+			if subtle.ConstantTimeCompare(got, []byte(s.apiKey)) != 1 {
+				_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "provide a valid bearer token or legacy API key"})
+				return
+			}
+		}
+		// The legacy key and keyless local test/development mode are confined
+		// to the pre-existing default tenant. New accounts receive their own ID.
+		ctx := context.WithValue(r.Context(), requestIdentityKey{}, authIdentity{TenantID: 1, Role: "owner"})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
