@@ -620,6 +620,7 @@
           <div class="page-heading"><div><span class="eyebrow">INVENTORY ACCURACY</span><h1>Physical stocktake</h1><p>Count what is physically on your shelves and reconcile the ledger with a traceable adjustment.</p></div><button class="btn secondary" onclick={loadStocktakes}>↻ Refresh stocktakes</button></div>
           <section class="panel">
             <div class="panel-heading"><div><h3>Start a stocktake</h3><p>Counts are prefilled from the current system balance. Edit the counted quantities after physically checking stock.</p></div></div>
+            {#if user?.role === 'owner' || user?.role === 'manager'}
             <form class="form-stack compact" onsubmit={createStocktake}>
               <div class="field-row"><label>Branch<select bind:value={stocktakeForm.branch_id} required onchange={prepareStocktakeCounts}><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Notes<input bind:value={stocktakeForm.notes} placeholder="Monthly count, audit, etc." /></label></div>
               {#if stocktakeCounts.length}
@@ -629,12 +630,13 @@
               {:else}<div class="empty-state small"><strong>No products to count</strong><p>Add products before starting a stocktake.</p></div>{/if}
               <button class="btn primary" disabled={busy || !stocktakeForm.branch_id || !stocktakeCounts.length}>Save stocktake draft →</button>
             </form>
+              {:else}<p class="muted">Only owners and managers can create stocktakes and apply inventory adjustments.</p>{/if}
           </section>
           <section class="panel">
             <div class="panel-heading"><div><h3>Stocktake history</h3><p>{stocktakes.length} counts recorded. Applying a draft reconciles quantities and records the variance in the stock ledger.</p></div></div>
             {#if stocktakes.length}
               <div class="table-wrap"><table><thead><tr><th>Count</th><th>Branch</th><th>Products</th><th>Variance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-                {#each stocktakes as count}<tr><td class="strong">{count.count_number}<small class="sub-cell">{dateLabel(count.created_at)}</small></td><td>{count.branch_name}</td><td>{count.items.length}</td><td>{count.items.filter(item => item.variance !== 0).length} differences</td><td><span class="status-pill">{count.status}</span></td><td><div class="table-actions">{#if count.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => applyStocktake(count.id)}>Apply count</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelStocktake(count.id)}>Cancel</button>{:else}—{/if}</div></td></tr>{/each}
+                {#each stocktakes as count}<tr><td class="strong">{count.count_number}<small class="sub-cell">{dateLabel(count.created_at)}</small></td><td>{count.branch_name}</td><td>{count.items.length}</td><td>{count.items.filter(item => item.variance !== 0).length} differences</td><td><span class="status-pill">{count.status}</span></td><td><div class="table-actions">{#if count.status === 'draft' && (user?.role === 'owner' || user?.role === 'manager')}<button class="text-button" disabled={busy} onclick={() => applyStocktake(count.id)}>Apply count</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelStocktake(count.id)}>Cancel</button>{:else if count.status === 'draft'}Manager approval required{:else}—{/if}</div></td></tr>{/each}
               </tbody></table></div>
             {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
           </section>
