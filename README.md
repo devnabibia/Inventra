@@ -121,9 +121,15 @@ curl -X POST http://localhost:8080/sales \
   -d '{"branch_id":1,"items":[{"product_id":1,"quantity":3}]}'
 ```
 
+## Tenant migration foundation
+
+On startup, TouchIn now creates the tenant, user, membership and session tables, adds a `tenant_id` column to the existing inventory tables, and assigns existing records to a `default` business. This migration is additive and safe to run repeatedly; it preserves existing row IDs and inventory data.
+
+This is a migration foundation only. The current HTTP handlers still use the legacy shared API-key model and do not yet authenticate users or scope every query by tenant. Do not create additional business accounts or expose the API as a multi-tenant SaaS until tenant-aware authorization is implemented and cross-tenant isolation tests pass.
+
 ## Important production note
 
-The current API is a single-tenant API protected by one shared API key. Before onboarding multiple independent businesses, it needs tenant isolation, user authentication, role-based permissions, database migrations and per-tenant data access controls. Do not expose an unconfigured instance publicly with business data.
+The current API is still a single-tenant API protected by one shared API key. Before onboarding multiple independent businesses, it needs tenant isolation, user authentication, role-based permissions, database migrations and per-tenant data access controls. Do not expose an unconfigured instance publicly with business data.
 
 ## Quality checks
 
