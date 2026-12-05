@@ -16,6 +16,10 @@
   let view = 'overview';
   let branches = [];
   let products = [];
+  let suppliers = [];
+  let purchaseOrders = [];
+  let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+  let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
   let stock = [];
   let sales = [];
   let summary = { totals: { orders: 0, revenue: 0, profit: 0, avg_order_value: 0 }, series: [] };
@@ -45,6 +49,7 @@
     { id: 'products', label: 'Products', icon: '▦' },
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
+    { id: 'purchasing', label: 'Purchasing', icon: '▤' },
     { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'reports', label: 'Reports', icon: '▥' },
@@ -220,6 +225,70 @@
     finally { busy = false; }
   }
 
+  async function loadPurchasing() {
+    try {
+      const [supplierRows, orderRows] = await Promise.all([api('/suppliers?active_only=false'), api('/purchase-orders?limit=100')]);
+      suppliers = supplierRows || [];
+      purchaseOrders = orderRows || [];
+      if (!purchaseOrderForm.supplier_id && suppliers.some(item => item.is_active)) purchaseOrderForm.supplier_id = String(suppliers.find(item => item.is_active).id);
+      if (!purchaseOrderForm.branch_id && branches.length) purchaseOrderForm.branch_id = String(branches[0].id);
+      if (!purchaseOrderForm.product_id && products.length) purchaseOrderForm.product_id = String(products[0].id);
+    } catch (err) { error = err.message; }
+  }
+
+  async function createSupplier(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/suppliers', { method: 'POST', body: JSON.stringify(supplierForm) });
+      supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+      notice = 'Supplier saved successfully.';
+      await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function createPurchaseOrder(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const order = await api('/purchase-orders', { method: 'POST', body: JSON.stringify({
+        supplier_id: Number(purchaseOrderForm.supplier_id), branch_id: Number(purchaseOrderForm.branch_id),
+        items: [{ product_id: Number(purchaseOrderForm.product_id), quantity: Number(purchaseOrderForm.quantity), unit_cost: Number(purchaseOrderForm.unit_cost) }]
+      }) });
+      notice = `Purchase order ${order.order_number} created as a draft.`;
+      purchaseOrderForm = { ...purchaseOrderForm, quantity: 1, unit_cost: '' };
+      await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function submitPurchaseOrder(id) {
+    busy = true; error = ''; notice = '';
+    try { await api(`/purchase-orders/${id}/submit`, { method: 'POST' }); notice = 'Purchase order submitted to supplier.'; await loadPurchasing(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function receivePurchaseOrder(order) {
+    const lines = order.items.filter(item => item.quantity_ordered > item.quantity_received).map(item => ({ item_id: item.id, quantity: item.quantity_ordered - item.quantity_received }));
+    if (!lines.length) return;
+    if (!confirm(`Receive all ${lines.reduce((n, line) => n + line.quantity, 0)} outstanding units for ${order.order_number} into ${order.branch_name}?`)) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const updated = await api(`/purchase-orders/${order.id}/receive`, { method: 'POST', body: JSON.stringify({ reference: order.order_number, note: 'Goods received against purchase order', items: lines }) });
+      notice = `Goods received. ${updated.order_number} is now ${updated.status.replace('_', ' ')}.`;
+      await loadPurchasing(); await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function cancelPurchaseOrder(id) {
+    if (!confirm('Cancel this purchase order?')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/purchase-orders/${id}/cancel`, { method: 'POST' }); notice = 'Purchase order cancelled.'; await loadPurchasing(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function createSale(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
@@ -385,7 +454,7 @@
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
-          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
         {/each}
       </nav>
       <div class="sidebar-bottom">
@@ -449,6 +518,51 @@
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Receive stock</h3><p>Incoming quantities are added to the stock ledger</p></div></div><form class="form-stack compact" onsubmit={receiveStock}><label>Branch<select bind:value={stockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={stockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity received<input type="number" min="1" step="1" bind:value={stockForm.quantity} required /></label><label>Note<input bind:value={stockForm.note} placeholder="Supplier delivery, purchase order…" /></label><button class="btn primary" disabled={busy || !branches.length || !products.length}>Record receipt <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
+          </section>
+        {:else if view === 'purchasing'}
+          <div class="page-heading"><div><span class="eyebrow">SUPPLIERS & PROCUREMENT</span><h1>Purchasing</h1><p>Create purchase orders, track deliveries and update branch stock from goods received.</p></div><button class="btn secondary" onclick={loadPurchasing}>↻ Refresh purchasing</button></div>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Add supplier</h3><p>Keep supplier contacts and tax details in one place.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createSupplier}>
+                  <label>Supplier / company name<input bind:value={supplierForm.name} required maxlength="120" placeholder="e.g. Nairobi Wholesale Ltd" /></label>
+                  <div class="field-row"><label>Contact person<input bind:value={supplierForm.contact_name} placeholder="Contact name" /></label><label>Phone<input bind:value={supplierForm.phone} placeholder="+254…" /></label></div>
+                  <div class="field-row"><label>Email<input type="email" bind:value={supplierForm.email} placeholder="orders@supplier.co.ke" /></label><label>KRA PIN / Tax number<input bind:value={supplierForm.tax_number} placeholder="Tax number" /></label></div>
+                  <label>Address<input bind:value={supplierForm.address} placeholder="Town / address" /></label>
+                  <label>Notes<textarea bind:value={supplierForm.notes} rows="2" placeholder="Delivery terms or other notes"></textarea></label>
+                  <button class="btn primary" disabled={busy}>Save supplier →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can manage suppliers.</p>{/if}
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>New purchase order</h3><p>Draft an order for a supplier and destination branch.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createPurchaseOrder}>
+                  <label>Supplier<select bind:value={purchaseOrderForm.supplier_id} required><option value="">Choose supplier</option>{#each suppliers.filter(item => item.is_active) as supplier}<option value={supplier.id}>{supplier.name}</option>{/each}</select></label>
+                  <label>Receive at branch<select bind:value={purchaseOrderForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                  <label>Product<select bind:value={purchaseOrderForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
+                  <div class="field-row"><label>Quantity<input type="number" min="1" max="10000000" step="1" bind:value={purchaseOrderForm.quantity} required /></label><label>Unit cost (KES)<input type="number" min="0" step="0.01" bind:value={purchaseOrderForm.unit_cost} required /></label></div>
+                  <button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length}>Create draft order →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can create purchase orders.</p>{/if}
+            </article>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Supplier directory</h3><p>{suppliers.length} suppliers recorded</p></div></div>
+            {#if suppliers.length}
+              <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Contact</th><th>Phone / email</th><th>Status</th></tr></thead><tbody>
+                {#each suppliers as supplier}<tr><td class="strong">{supplier.name}<small class="sub-cell">{supplier.tax_number || 'No tax number'}</small></td><td>{supplier.contact_name || '—'}</td><td>{supplier.phone || '—'}<small class="sub-cell">{supplier.email || ''}</small></td><td><span class="status-pill">{supplier.is_active ? 'Active' : 'Inactive'}</span></td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No suppliers yet</strong><p>Add a supplier before creating a purchase order.</p></div>{/if}
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Purchase orders</h3><p>{purchaseOrders.length} orders · Goods received here update stock automatically.</p></div></div>
+            {#if purchaseOrders.length}
+              <div class="table-wrap"><table><thead><tr><th>Order</th><th>Supplier / branch</th><th>Items</th><th class="right">Subtotal</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                {#each purchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => receivePurchaseOrder(order)}>Receive outstanding</button>{:else}—{/if}</div></td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No purchase orders yet</strong><p>Create a draft order to begin tracking supplier deliveries.</p></div>{/if}
           </section>
         {:else if view === 'pos'}
           <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">${posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
