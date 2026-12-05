@@ -133,16 +133,16 @@ func (s *Server) routes() http.Handler {
 		_ = writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "database": "ok"})
 	})
 
-	mux.HandleFunc("POST /branches", wrap(s.createBranch))
+	mux.HandleFunc("POST /branches", s.requireRoles(wrap(s.createBranch), "owner", "manager"))
 	mux.HandleFunc("GET /branches", wrap(s.listBranches))
 	mux.HandleFunc("GET /branches/{id}", wrap(s.getBranchH))
-	mux.HandleFunc("PATCH /branches/{id}", wrap(s.updateBranch))
+	mux.HandleFunc("PATCH /branches/{id}", s.requireRoles(wrap(s.updateBranch), "owner", "manager"))
 
-	mux.HandleFunc("POST /products", wrap(s.createProduct))
+	mux.HandleFunc("POST /products", s.requireRoles(wrap(s.createProduct), "owner", "manager"))
 	mux.HandleFunc("GET /products", wrap(s.listProducts))
 	mux.HandleFunc("GET /products/{id}", wrap(s.getProductH))
-	mux.HandleFunc("PATCH /products/{id}", wrap(s.updateProduct))
-	mux.HandleFunc("DELETE /products/{id}", wrap(s.deactivateProduct))
+	mux.HandleFunc("PATCH /products/{id}", s.requireRoles(wrap(s.updateProduct), "owner", "manager"))
+	mux.HandleFunc("DELETE /products/{id}", s.requireRoles(wrap(s.deactivateProduct), "owner", "manager"))
 
 	mux.HandleFunc("GET /stock", wrap(s.listStock))
 	mux.HandleFunc("POST /stock/receive", wrap(s.receiveStock))
@@ -213,6 +213,19 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), requestIdentityKey{}, authIdentity{TenantID: 1, Role: "owner"})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (s *Server) requireRoles(next http.HandlerFunc, allowed ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		role := roleFromRequest(r)
+		for _, candidate := range allowed {
+			if role == candidate {
+				next(w, r)
+				return
+			}
+		}
+		_ = writeJSON(w, http.StatusForbidden, map[string]string{"error": "your business role cannot perform this action"})
+	}
 }
 
 type statusRecorder struct {
