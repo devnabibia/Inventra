@@ -24,6 +24,7 @@
   let teamMembers = [];
   let auditEvents = [];
   let teamForm = { email: '', role: 'staff' };
+  let memberships = [];
   let branchForm = { code: '', name: '', address: '' };
   let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
@@ -47,6 +48,28 @@
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
     return payload;
+  }
+
+  async function loadMemberships() {
+    try { memberships = await api('/auth/memberships') || []; }
+    catch (err) { error = err.message; }
+  }
+
+  async function switchWorkspace(event) {
+    const tenantId = Number(event.currentTarget.value);
+    if (!tenantId || tenantId === user?.tenant_id) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/auth/switch', { method: 'POST', body: JSON.stringify({ tenant_id: tenantId }) });
+      token = result.token; user = result.user;
+      localStorage.setItem('touchin_token', token);
+      localStorage.setItem('touchin_user', JSON.stringify(user));
+      view = 'overview';
+      notice = `Switched to ${result.business_name}.`;
+      await loadMemberships();
+      await refreshData();
+    } catch (err) { error = err.message; await loadMemberships(); }
+    finally { busy = false; }
   }
 
   async function loadTeam() {
@@ -132,6 +155,7 @@
       localStorage.setItem('touchin_user', JSON.stringify(user));
       authForm.password = '';
       notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
+      await loadMemberships();
       await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -203,7 +227,7 @@
     finally { busy = false; }
   }
 
-  onMount(() => { if (token) refreshData(); });
+  onMount(async () => { if (token) { await loadMemberships(); await refreshData(); } });
 </script>
 
 <svelte:head>
@@ -270,7 +294,7 @@
     <main class="main-area">
       <header class="topbar">
         <div class="crumb"><span>Workspace</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
-        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span><button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button></div>
+        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business workspace" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button></div>
       </header>
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
