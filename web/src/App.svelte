@@ -21,6 +21,9 @@
   let summary = { totals: { orders: 0, revenue: 0, profit: 0, avg_order_value: 0 }, series: [] };
   let lowStock = [];
   let topProducts = [];
+  let teamMembers = [];
+  let auditEvents = [];
+  let teamForm = { email: '', role: 'staff' };
   let branchForm = { code: '', name: '', address: '' };
   let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
@@ -32,7 +35,9 @@
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
     { id: 'sales', label: 'Sales', icon: '↗' },
-    { id: 'reports', label: 'Reports', icon: '▥' }
+    { id: 'reports', label: 'Reports', icon: '▥' },
+    ...(user?.role === 'owner' ? [{ id: 'team', label: 'Team', icon: '♙' }] : []),
+    ...(['owner', 'manager'].includes(user?.role) ? [{ id: 'activity', label: 'Activity log', icon: '◷' }] : [])
   ];
 
   async function api(path, options = {}) {
@@ -42,6 +47,48 @@
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
     return payload;
+  }
+
+  async function loadTeam() {
+    if (user?.role !== 'owner') return;
+    teamMembers = await api('/team/members');
+  }
+
+  async function loadAudit() {
+    if (!['owner', 'manager'].includes(user?.role)) return;
+    auditEvents = await api('/audit?limit=100');
+  }
+
+  async function addTeamMember(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/team/members', { method: 'POST', body: JSON.stringify(teamForm) });
+      teamForm = { email: '', role: 'staff' };
+      notice = 'Team member added to this business.';
+      await loadTeam();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function updateTeamRole(userId, role) {
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/team/members/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) });
+      notice = 'Team member role updated.';
+      await loadTeam();
+    } catch (err) { error = err.message; await loadTeam(); }
+    finally { busy = false; }
+  }
+
+  async function removeTeamMember(userId) {
+    if (!confirm('Remove this person from your business? Their access to this business will end.')) return;
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/team/members/${userId}`, { method: 'DELETE' });
+      notice = 'Team member removed.';
+      await loadTeam();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
   }
 
   async function refreshData() {
@@ -277,6 +324,56 @@
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Record a sale</h3><p>Stock is deducted automatically after a successful sale</p></div></div><form class="form-stack compact" onsubmit={createSale}><label>Branch<select bind:value={saleForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={saleForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><div class="field-row"><label>Quantity<input type="number" min="1" step="1" bind:value={saleForm.quantity} required /></label><label>Customer (optional)<input bind:value={saleForm.customer} placeholder="Customer name" /></label></div><button class="btn primary" disabled={busy || !branches.length || !products.length}>Complete sale <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Recent transactions</h3><p>Latest 10 sales</p></div></div>{#if sales.length}<div class="table-wrap"><table><thead><tr><th>Sale</th><th>Date</th><th class="right">Total</th><th>Status</th><th></th></tr></thead><tbody>{#each sales as sale}<tr><td class="strong">#{sale.id}<small class="sub-cell">{sale.customer || 'Walk-in'}</small></td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td>{#if sale.status === 'completed'}<button class="text-button danger-text" disabled={busy} onclick={() => voidSale(sale.id)}>Void</button>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No sales yet</strong><p>Completed sales will appear here.</p></div>{/if}</article>
+          </section>
+        {:else if view === 'team'}
+          <div class="page-heading"><div><span class="eyebrow">BUSINESS ACCESS</span><h1>Team management</h1><p>Add existing Inventra users and control their access to this business.</p></div></div>
+          {#if user?.role === 'owner'}
+            <section class="content-grid management-grid">
+              <article class="panel">
+                <div class="panel-heading"><div><h3>Add a team member</h3><p>The person must already have an Inventra account.</p></div></div>
+                <form class="form-stack compact" onsubmit={addTeamMember}>
+                  <label>Account email<input type="email" bind:value={teamForm.email} required placeholder="person@example.com" /></label>
+                  <label>Business role<select bind:value={teamForm.role}><option value="staff">Staff</option><option value="manager">Manager</option></select></label>
+                  <button class="btn primary" disabled={busy}>Add member <span>→</span></button>
+                </form>
+                <p class="muted">Owners cannot be assigned through this form. Only the business owner can manage team membership.</p>
+              </article>
+              <article class="panel">
+                <div class="panel-heading"><div><h3>Business team</h3><p>{teamMembers.length} members</p></div><button class="text-button" onclick={loadTeam}>↻ Refresh</button></div>
+                {#if teamMembers.length}
+                  <div class="team-list">
+                    {#each teamMembers as member}
+                      <div class="team-member">
+                        <span class="avatar">{(member.full_name || member.email).slice(0,1).toUpperCase()}</span>
+                        <div class="team-member-copy"><strong>{member.full_name}</strong><small>{member.email}</small></div>
+                        {#if member.role === 'owner'}
+                          <span class="status-pill">Owner</span>
+                        {:else}
+                          <select aria-label={`Role for ${member.full_name}`} value={member.role} disabled={busy} onchange={(event) => updateTeamRole(member.user_id, event.currentTarget.value)}><option value="staff">Staff</option><option value="manager">Manager</option></select>
+                          <button class="text-button danger-text" disabled={busy} onclick={() => removeTeamMember(member.user_id)}>Remove</button>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                {:else}
+                  <div class="empty-state small"><strong>No team members yet</strong><p>Add an existing Inventra account to collaborate.</p></div>
+                {/if}
+              </article>
+            </section>
+          {/if}
+        {:else if view === 'activity'}
+          <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business workspace.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Recent activity</h3><p>Latest 100 recorded state-changing requests</p></div></div>
+            {#if auditEvents.length}
+              <div class="table-wrap"><table><thead><tr><th>Action</th><th>Method</th><th>Result</th><th>Date</th></tr></thead><tbody>
+                {#each auditEvents as event}
+                  <tr><td class="strong">{event.action}</td><td><code>{event.method}</code></td><td><span class:muted-status={event.status >= 400} class="status-pill">{event.status}</span></td><td>{dateLabel(event.created_at)}</td></tr>
+                {/each}
+              </tbody></table></div>
+            {:else}
+              <div class="empty-state small"><strong>No activity recorded yet</strong><p>Business changes will appear here.</p></div>
+            {/if}
           </section>
         {:else if view === 'reports'}
           <div class="page-heading"><div><span class="eyebrow">BUSINESS PERFORMANCE</span><h1>Reports</h1><p>Understand revenue, profit and inventory health.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh reports</button></div>
