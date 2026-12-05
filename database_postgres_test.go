@@ -57,6 +57,11 @@ func TestPostgresAPI(t *testing.T) {
 	if branch.ID < 1 { t.Fatal("branch insert did not return a generated ID") }
 	t.Log("branch creation passed")
 
+	var destination Branch
+	res = payload(http.MethodPost, "/branches", registered.Token, `{"code":"CI-DEST","name":"CI Destination"}`)
+	read(res, &destination, http.StatusCreated)
+	if destination.ID < 1 { t.Fatal("destination branch insert did not return a generated ID") }
+
 	var product Product
 	res = payload(http.MethodPost, "/products", registered.Token,
 		fmt.Sprintf(`{"sku":"CI-%s","name":"CI Product","unit_price":12.5,"cost_price":7.25,"reorder_level":2}`, suffix))
@@ -82,6 +87,22 @@ func TestPostgresAPI(t *testing.T) {
 	if len(stock) != 1 || stock[0].Quantity != 3 { t.Fatalf("unexpected stock after sale: %+v", stock) }
 	t.Log("stock query passed")
 
+	res = payload(http.MethodPost, "/stock/adjust", registered.Token,
+		fmt.Sprintf(`{"branch_id":%d,"product_id":%d,"quantity_change":1,"note":"CI adjustment"}`, branch.ID, product.ID))
+	read(res, nil, http.StatusCreated)
+	t.Log("stock adjustment passed")
+
+	res = payload(http.MethodPost, "/stock/transfer", registered.Token,
+		fmt.Sprintf(`{"from_branch_id":%d,"to_branch_id":%d,"product_id":%d,"quantity":1,"note":"CI transfer"}`, branch.ID, destination.ID, product.ID))
+	read(res, nil, http.StatusCreated)
+	t.Log("stock transfer passed")
+
+	res = payload(http.MethodGet, "/stock/movements", registered.Token, "")
+	var movements []Movement
+	read(res, &movements, http.StatusOK)
+	if len(movements) < 4 { t.Fatalf("expected stock ledger movements, got %d", len(movements)) }
+	t.Log("stock movement listing passed")
+
 	res = payload(http.MethodGet, "/reports/sales-summary?group_by=day", registered.Token, "")
 	var summary SalesSummary
 	read(res, &summary, http.StatusOK)
@@ -91,4 +112,23 @@ func TestPostgresAPI(t *testing.T) {
 	res = payload(http.MethodPost, fmt.Sprintf("/sales/%d/void", sale.ID), registered.Token, "")
 	read(res, nil, http.StatusOK)
 	t.Log("sale void passed")
+
+	var loggedIn struct { Token string `json:"token"` }
+	res = payload(http.MethodPost, "/auth/login", "", fmt.Sprintf(
+		`{"email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix))
+	read(res, &loggedIn, http.StatusOK)
+	if loggedIn.Token == "" { t.Fatal("login returned an empty bearer token") }
+	t.Log("login passed")
+
+	res = payload(http.MethodGet, "/auth/me", loggedIn.Token, "")
+	var identity authIdentity
+	read(res, &identity, http.StatusOK)
+	if identity.FullName != "CI Owner" { t.Fatalf("unexpected identity: %+v", identity) }
+	t.Log("authenticated identity passed")
+
+	res = payload(http.MethodPost, "/auth/logout", loggedIn.Token, "")
+	read(res, nil, http.StatusNoContent)
+	res = payload(http.MethodGet, "/auth/me", loggedIn.Token, "")
+	read(res, nil, http.StatusUnauthorized)
+	t.Log("logout and session revocation passed")
 }
