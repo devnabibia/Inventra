@@ -160,14 +160,14 @@
 </script>
 
 <svelte:head>
-  <title>TouchIn — Inventory workspace</title>
-  <meta name="description" content="Manage products, stock, branches and sales with TouchIn." />
+  <title>Inventra — Inventory workspace</title>
+  <meta name="description" content="Manage products, stock, branches and sales with Inventra." />
 </svelte:head>
 
 {#if !token}
   <main class="auth-shell">
     <section class="auth-visual">
-      <div class="brand"><span class="brand-mark">T</span><span>touch<span class="brand-accent">in</span></span></div>
+      <div class="brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
       <div class="auth-copy">
         <span class="eyebrow">INVENTORY, IN CONTROL</span>
         <h1>Know your stock.<br /><em>Grow your business.</em></h1>
@@ -181,9 +181,9 @@
     </section>
     <section class="auth-panel">
       <div class="auth-card">
-        <div class="mobile-brand brand"><span class="brand-mark">T</span><span>touch<span class="brand-accent">in</span></span></div>
+        <div class="mobile-brand brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
         <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : 'GET STARTED'}</span>
-        <h2>{authMode === 'login' ? 'Sign in to TouchIn' : 'Create your workspace'}</h2>
+        <h2>{authMode === 'login' ? 'Sign in to Inventra' : 'Create your workspace'}</h2>
         <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : 'Set up your business account in a few steps.'}</p>
         {#if error}<div class="alert error">{error}</div>{/if}
         <form onsubmit={submitAuth} class="form-stack">
@@ -195,7 +195,7 @@
           <label>Password<input type="password" bind:value={authForm.password} required minlength="10" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
           <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
         </form>
-        <p class="switch-auth">{authMode === 'login' ? 'New to TouchIn?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+        <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
         <p class="security-note"><span>⌑</span> Secure sessions · Your business data stays separate</p>
       </div>
     </section>
@@ -203,7 +203,7 @@
 {:else}
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">T</span><span>touch<span class="brand-accent">in</span></span></a>
+      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav as item}
@@ -284,7 +284,7 @@
           <section class="content-grid"><article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Ranked by revenue</p></div></div>{#if topProducts.length}<div class="rank-list">{#each topProducts as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>{:else}<div class="empty-state small"><strong>No sales data yet</strong><p>Top products appear after sales are recorded.</p></div>{/if}</article><article class="panel"><div class="panel-heading"><div><h3>Low-stock report</h3><p>Replenishment suggestions</p></div></div>{#if lowStock.length}<div class="attention-list">{#each lowStock as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · Suggested +{item.suggested_reorder}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>{:else}<div class="healthy-state"><span>✓</span><strong>Stock is healthy</strong><p>No reorder alerts at this time.</p></div>{/if}</article></section>
         {/if}
         {#if loading}<div class="loading-line"><span></span>Updating workspace data…</div>{/if}
-        <footer class="page-footer"><span>TouchIn · Inventory workspace</span><span>Secure business access</span></footer>
+        <footer class="page-footer"><span>Inventra · Inventory workspace</span><span>Secure business access</span></footer>
       </div>
     </main>
   </div>
