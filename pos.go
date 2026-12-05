@@ -14,6 +14,11 @@ type CashierShift struct {
 	Status         string   `json:"status"`
 	OpeningFloat   float64  `json:"opening_float"`
 	ClosingCount   *float64 `json:"closing_count,omitempty"`
+	CashSales      float64  `json:"cash_sales"`
+	MpesaSales     float64  `json:"mpesa_sales"`
+	CardSales      float64  `json:"card_sales"`
+	ExpectedCash   float64  `json:"expected_cash"`
+	Difference     *float64 `json:"cash_difference,omitempty"`
 	OpenedAt       string   `json:"opened_at"`
 	ClosedAt       *string  `json:"closed_at,omitempty"`
 }
@@ -35,6 +40,25 @@ const shiftCols = `id, branch_id, user_id, status, opening_float_cents, closing_
 func cashierUserID(r *http.Request) int64 {
 	if identity, ok := r.Context().Value(requestIdentityKey{}).(authIdentity); ok { return identity.UserID }
 	return 0
+}
+
+func addShiftTotals(q dbtx, tenantID int64, shift *CashierShift) error {
+	var cash, mpesa, card int64
+	err := q.QueryRow(`SELECT
+		COALESCE(SUM(CASE WHEN p.method = 'cash' THEN p.amount_cents ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN p.method = 'mpesa' THEN p.amount_cents ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN p.method = 'card' THEN p.amount_cents ELSE 0 END), 0)
+		FROM sale_payments p JOIN sales s ON s.id = p.sale_id AND s.tenant_id = p.tenant_id
+		WHERE p.tenant_id = ? AND p.cashier_shift_id = ? AND s.status = 'completed'`,
+		tenantID, shift.ID).Scan(&cash, &mpesa, &card)
+	if err != nil { return err }
+	shift.CashSales, shift.MpesaSales, shift.CardSales = money(cash), money(mpesa), money(card)
+	shift.ExpectedCash = shift.OpeningFloat + shift.CashSales
+	if shift.ClosingCount != nil {
+		difference := *shift.ClosingCount - shift.ExpectedCash
+		shift.Difference = &difference
+	}
+	return nil
 }
 
 func (s *Server) openCashierShift(w http.ResponseWriter, r *http.Request) error {
@@ -61,6 +85,7 @@ func (s *Server) openCashierShift(w http.ResponseWriter, r *http.Request) error 
 	if err != nil { return err }
 	shift, err := scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE id = ? AND tenant_id = ?`, shiftID, tenantIDFromRequest(r)))
 	if err != nil { return err }
+	if err := addShiftTotals(s.db, tenantIDFromRequest(r), shift); err != nil { return err }
 	return writeJSON(w, http.StatusCreated, shift)
 }
 
@@ -70,6 +95,7 @@ func (s *Server) currentCashierShift(w http.ResponseWriter, r *http.Request) err
 	shift, err := scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE tenant_id = ? AND user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1`, tenantIDFromRequest(r), userID))
 	if errors.Is(err, sql.ErrNoRows) { return writeJSON(w, http.StatusOK, map[string]any{"shift": nil}) }
 	if err != nil { return err }
+	if err := addShiftTotals(s.db, tenantIDFromRequest(r), shift); err != nil { return err }
 	return writeJSON(w, http.StatusOK, map[string]any{"shift": shift})
 }
 
@@ -87,5 +113,6 @@ func (s *Server) closeCashierShift(w http.ResponseWriter, r *http.Request) error
 	if n == 0 { return errf(http.StatusConflict, "open cashier shift not found") }
 	shift, err := scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE id = ? AND tenant_id = ?`, id, tenantIDFromRequest(r)))
 	if err != nil { return err }
+	if err := addShiftTotals(s.db, tenantIDFromRequest(r), shift); err != nil { return err }
 	return writeJSON(w, http.StatusOK, shift)
 }
