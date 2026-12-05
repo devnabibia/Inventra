@@ -109,16 +109,13 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 
 	var saleID int64
 	// Everything happens in one transaction: if any line lacks stock, nothing is saved.
-	err := withTx(s.db, func(tx *sql.Tx) error {
+	err := withTx(s.db, func(tx dbtx) error {
 		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`INSERT INTO sales(branch_id, customer, created_at, tenant_id) VALUES (?, ?, ?, ?)`,
+		saleID, err = insertID(tx, databaseDialect(tx), `INSERT INTO sales(branch_id, customer, created_at, tenant_id) VALUES (?, ?, ?, ?)`,
 			in.BranchID, in.Customer, ts(time.Now()), tenantIDFromRequest(r))
-		if err != nil {
-			return err
-		}
-		saleID, _ = res.LastInsertId()
+		if err != nil { return err }
 
 		var total int64
 		for _, pid := range order {
@@ -195,7 +192,7 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = withTx(s.db, func(tx *sql.Tx) error {
+	err = withTx(s.db, func(tx dbtx) error {
 		sale, err := getSale(tx, id, tenantIDFromRequest(r))
 		if err != nil {
 			return err
