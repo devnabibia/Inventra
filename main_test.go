@@ -278,3 +278,35 @@ func TestHealthIncludesDatabaseReadinessAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("unexpected health response: %#v", body)
 	}
 }
+
+func TestCORSAllowlistAndPreflight(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "cors.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	s := newServer(db, "")
+	s.corsOrigins = []string{"https://dashboard.example.test"}
+	handler := s.routes()
+
+	allowed := httptest.NewRequest("GET", "/health", nil)
+	allowed.Header.Set("Origin", "https://dashboard.example.test")
+	allowedResp := httptest.NewRecorder()
+	handler.ServeHTTP(allowedResp, allowed)
+	if allowedResp.Code != http.StatusOK || allowedResp.Header().Get("Access-Control-Allow-Origin") != "https://dashboard.example.test" {
+		t.Fatalf("allowed CORS origin: status=%d headers=%v", allowedResp.Code, allowedResp.Header())
+	}
+
+	blocked := httptest.NewRequest("GET", "/health", nil)
+	blocked.Header.Set("Origin", "https://attacker.example.test")
+	blockedResp := httptest.NewRecorder()
+	handler.ServeHTTP(blockedResp, blocked)
+	if blockedResp.Code != http.StatusForbidden { t.Fatalf("untrusted origin status=%d", blockedResp.Code) }
+
+	preflight := httptest.NewRequest("OPTIONS", "/products", nil)
+	preflight.Header.Set("Origin", "https://dashboard.example.test")
+	preflight.Header.Set("Access-Control-Request-Method", "GET")
+	preflightResp := httptest.NewRecorder()
+	handler.ServeHTTP(preflightResp, preflight)
+	if preflightResp.Code != http.StatusNoContent || preflightResp.Header().Get("Access-Control-Allow-Headers") == "" {
+		t.Fatalf("preflight status=%d headers=%v", preflightResp.Code, preflightResp.Header())
+	}
+}
