@@ -113,9 +113,10 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return err
 		}
-		saleID, err = insertID(tx, databaseDialect(tx), `INSERT INTO sales(branch_id, customer, created_at, tenant_id) VALUES (?, ?, ?, ?)`,
+		newSaleID, err := insertID(tx, databaseDialect(tx), `INSERT INTO sales(branch_id, customer, created_at, tenant_id) VALUES (?, ?, ?, ?)`,
 			in.BranchID, in.Customer, ts(time.Now()), tenantIDFromRequest(r))
 		if err != nil { return err }
+		saleID = newSaleID
 
 		var total int64
 		for _, pid := range order {
