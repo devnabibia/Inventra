@@ -289,3 +289,83 @@ func TestAuditEventsAreTenantScopedAndManagerRestricted(t *testing.T) {
 	denied := authRequest(t, handler, "GET", "/audit", nil, tokenA)
 	if denied.Code != http.StatusForbidden { t.Fatalf("staff audit access status=%d body=%s", denied.Code, denied.Body.String()) }
 }
+
+
+func TestOwnerManagesTeamAndSessionsStayInSelectedTenant(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "team-management.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+
+	register := func(email, business string) (string, authIdentity) {
+		t.Helper()
+		resp := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+			"business_name": business, "full_name": business + " User",
+			"email": email, "password": "long-test-password-123",
+		}, "")
+		if resp.Code != http.StatusCreated { t.Fatalf("register %s: %d %s", email, resp.Code, resp.Body.String()) }
+		var out struct { Token string `json:"token"`; User authIdentity `json:"user"` }
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil { t.Fatal(err) }
+		return out.Token, out.User
+	}
+
+	ownerToken, owner := register("team-owner@example.test", "Team Owner")
+	otherToken, other := register("team-user@example.test", "Personal Business")
+
+	add := authRequest(t, handler, "POST", "/team/members", map[string]string{
+		"email": "TEAM-USER@example.test", "role": "staff",
+	}, ownerToken)
+	if add.Code != http.StatusCreated { t.Fatalf("add member: %d %s", add.Code, add.Body.String()) }
+
+	duplicate := authRequest(t, handler, "POST", "/team/members", map[string]string{
+		"email": "team-user@example.test", "role": "staff",
+	}, ownerToken)
+	if duplicate.Code != http.StatusConflict { t.Fatalf("duplicate member status=%d body=%s", duplicate.Code, duplicate.Body.String()) }
+
+	list := authRequest(t, handler, "GET", "/team/members", nil, ownerToken)
+	if list.Code != http.StatusOK { t.Fatalf("list team: %d %s", list.Code, list.Body.String()) }
+	var members []teamMember
+	if err := json.Unmarshal(list.Body.Bytes(), &members); err != nil { t.Fatal(err) }
+	if len(members) != 2 { t.Fatalf("expected owner and staff, got %+v", members) }
+
+	// A user's login session must be scoped to the business they selected.
+	login := authRequest(t, handler, "POST", "/auth/login", map[string]any{
+		"email": "team-user@example.test", "password": "long-test-password-123",
+		"tenant_id": owner.TenantID,
+	}, "")
+	if login.Code != http.StatusOK { t.Fatalf("tenant login: %d %s", login.Code, login.Body.String()) }
+	var selected struct { Token string `json:"token"`; User authIdentity `json:"user"` }
+	if err := json.Unmarshal(login.Body.Bytes(), &selected); err != nil { t.Fatal(err) }
+	if selected.User.TenantID != owner.TenantID || selected.User.Role != "staff" {
+		t.Fatalf("login selected wrong membership: %+v", selected.User)
+	}
+
+	// Staff cannot manage the team.
+	for _, path := range []string{"/team/members"} {
+		resp := authRequest(t, handler, "GET", path, nil, selected.Token)
+		if resp.Code != http.StatusForbidden { t.Fatalf("staff team access %s status=%d", path, resp.Code) }
+	}
+
+	updated := authRequest(t, handler, "PATCH", "/team/members/"+itoa(other.UserID), map[string]string{"role":"manager"}, ownerToken)
+	if updated.Code != http.StatusOK { t.Fatalf("update role: %d %s", updated.Code, updated.Body.String()) }
+	me := authRequest(t, handler, "GET", "/auth/me", nil, selected.Token)
+	if me.Code != http.StatusOK { t.Fatalf("selected session after role update: %d %s", me.Code, me.Body.String()) }
+	var current authIdentity
+	if err := json.Unmarshal(me.Body.Bytes(), &current); err != nil { t.Fatal(err) }
+	if current.Role != "manager" { t.Fatalf("role not refreshed from membership: %+v", current) }
+
+	ownerPromotion := authRequest(t, handler, "PATCH", "/team/members/"+itoa(other.UserID), map[string]string{"role":"owner"}, ownerToken)
+	if ownerPromotion.Code != 422 { t.Fatalf("owner promotion status=%d", ownerPromotion.Code) }
+
+	removed := authRequest(t, handler, "DELETE", "/team/members/"+itoa(other.UserID), nil, ownerToken)
+	if removed.Code != http.StatusOK { t.Fatalf("remove member: %d %s", removed.Code, removed.Body.String()) }
+	revoked := authRequest(t, handler, "GET", "/branches", nil, selected.Token)
+	if revoked.Code != http.StatusUnauthorized { t.Fatalf("removed member's tenant session remained valid: %d", revoked.Code) }
+
+	// Removing a membership from one business must not remove the user's own business.
+	ownLogin := authRequest(t, handler, "POST", "/auth/login", map[string]any{
+		"email":"team-user@example.test", "password":"long-test-password-123", "tenant_id":other.TenantID,
+	}, "")
+	if ownLogin.Code != http.StatusOK { t.Fatalf("user's own business login after removal: %d %s", ownLogin.Code, ownLogin.Body.String()) }
+	if owner.UserID == other.UserID { t.Fatal("test users unexpectedly share an ID") }
+}
