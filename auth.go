@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
