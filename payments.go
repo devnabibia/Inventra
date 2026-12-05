@@ -2,13 +2,14 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"crypto/hmac"
+	"errors"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -146,7 +147,7 @@ func (s *Server) stripeWebhook(w http.ResponseWriter,r *http.Request) error {
 }
 
 func (s *Server) getPaymentIntent(w http.ResponseWriter,r *http.Request) error {
-	p,err:=s.paymentIntentForRequest(r.PathValue("id"),tenantIDFromRequest(r));if err != nil && err.Error()=="sql: no rows in result set" {return errf(http.StatusNotFound,"payment intent not found")};if err!=nil{return err}
+	p,err:=s.paymentIntentForRequest(r.PathValue("id"),tenantIDFromRequest(r));if errors.Is(err,sql.ErrNoRows){return errf(http.StatusNotFound,"payment intent not found")};if err!=nil{return err}
 	return writeJSON(w,http.StatusOK,p)
 }
 
