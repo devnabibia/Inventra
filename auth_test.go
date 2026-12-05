@@ -141,7 +141,7 @@ func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
 	if err := json.Unmarshal(listB.Body.Bytes(), &branchesB); err != nil { t.Fatal(err) }
 	if len(branchesB) != 0 { t.Fatalf("tenant B saw tenant A branches: %+v", branchesB) }
 
-	for _, path := range []string{"/stock", "/sales", "/reports/low-stock", "/reports/branch-performance", "/reports/inventory-valuation"} {
+	for _, path := range []string{"/stock", "/sales", "/reports/sales-summary", "/reports/top-products", "/reports/low-stock", "/reports/branch-performance", "/reports/inventory-valuation"} {
 		resp := authRequest(t, handler, "GET", path, nil, tokenB)
 		if resp.Code != http.StatusOK { t.Fatalf("tenant B %s: %d %s", path, resp.Code, resp.Body.String()) }
 		switch path {
@@ -149,7 +149,9 @@ func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
 			var rows []StockOut; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A stock: %+v", rows) }
 		case "/sales":
 			var rows []Sale; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A sales: %+v", rows) }
-		case "/reports/low-stock", "/reports/branch-performance":
+		case "/reports/sales-summary":
+			var result SalesSummary; if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil { t.Fatal(err) }; if result.Totals.Orders != 0 || result.Totals.Revenue != 0 { t.Fatalf("tenant B sales summary leaked data: %+v", result) }
+		case "/reports/top-products", "/reports/low-stock", "/reports/branch-performance":
 			var rows []map[string]any; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B report %s leaked rows: %+v", path, rows) }
 		case "/reports/inventory-valuation":
 			var result Valuation; if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil { t.Fatal(err) }; if len(result.Branches) != 0 || result.Totals.Units != 0 { t.Fatalf("tenant B valuation leaked data: %+v", result) }
