@@ -157,8 +157,9 @@ func (s *Server) branchPerformance(w http.ResponseWriter, r *http.Request) error
 		FROM branches b
 		LEFT JOIN sales s ON s.branch_id = b.id AND s.status = 'completed'
 			AND s.created_at >= ? AND s.created_at < ? AND s.tenant_id = b.tenant_id
-		LEFT JOIN sale_items si ON si.sale_id = s.id
-		GROUP BY b.id ORDER BY `+revExpr+` DESC, b.name`, lo, hi)
+		LEFT JOIN sale_items si ON si.sale_id = s.id AND si.tenant_id = b.tenant_id
+		WHERE b.tenant_id = ?
+		GROUP BY b.id ORDER BY `+revExpr+` DESC, b.name`, lo, hi, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
