@@ -185,3 +185,68 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
 
 .workspace-switch{max-width:230px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font-size:12px}
 @media(max-width:700px){.workspace-switch{max-width:145px}}
+
+
+/* Inventra POS */
+.pos-layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(340px,.9fr);gap:16px;align-items:start}
+.shift-panel{display:grid;grid-template-columns:1fr 1.6fr;align-items:center;gap:24px;margin-bottom:16px}
+.shift-panel h3,.receipt-head h3{margin:0;color:var(--ink);font:800 16px Manrope}
+.shift-panel p,.receipt-head p{font-size:11px;color:var(--muted);margin:6px 0 0}
+.shift-form{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+.shift-form label,.shift-close label,.pos-branch,.pos-customer{display:grid;gap:6px;color:#526176;font-size:10px;font-weight:700}
+.shift-form input,.shift-form select,.shift-close input{height:39px;font-size:11px}
+.shift-banner{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 17px;border:1px solid #ccebd9;border-radius:11px;background:#f0faf4;margin-bottom:16px}
+.shift-banner>div{display:flex;align-items:center;gap:9px;font-size:11px;color:#66768a}
+.shift-banner strong{color:#16744e}
+.shift-close{display:flex;align-items:end;gap:10px}
+.shift-close label{min-width:150px}
+.shift-close .btn{height:39px}
+.pos-catalogue,.pos-checkout{min-width:0}
+.pos-branch{margin-bottom:12px}
+.pos-branch select{height:39px;font-size:11px}
+.barcode-form{display:flex;gap:8px;margin-bottom:14px}
+.barcode-form input{height:41px;min-width:0}
+.barcode-form .btn{height:41px;white-space:nowrap}
+.pos-products{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.pos-product{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-height:135px;padding:12px;border:1px solid #e9edf3;border-radius:10px;background:#fff;text-align:left;transition:.15s}
+.pos-product:not(:disabled):hover{border-color:#9eb3ff;background:#fafbff;transform:translateY(-1px)}
+.pos-product:disabled{opacity:.48;cursor:not-allowed}
+.pos-product-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#edf2ff;color:#315efb;font:800 12px Manrope}
+.pos-product strong{font-size:10px;color:#344258;line-height:1.4}
+.pos-product small{font-size:9px;color:#9aa5b3}
+.pos-product b{font-size:11px;color:#182230;margin-top:auto}
+.pos-product em{font-style:normal;font-size:9px;color:#16845b}
+.pos-customer{margin-bottom:12px}
+.pos-customer input{height:39px;font-size:11px}
+.cart-lines{display:grid;max-height:360px;overflow:auto}
+.cart-line{display:grid;grid-template-columns:minmax(0,1fr) 62px auto 16px;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #eef1f5}
+.cart-line>div{display:grid;gap:4px;min-width:0}
+.cart-line strong{font-size:10px;color:#35445a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cart-line small{font-size:9px;color:#98a3b2}
+.cart-line input{height:32px;padding:0 5px;text-align:center;font-size:10px}
+.cart-line>b{font-size:10px;color:#344258;white-space:nowrap}
+.cart-line .text-button{font-size:16px}
+.pos-total{display:flex;align-items:center;justify-content:space-between;padding:17px 0;margin-top:4px;border-top:1px solid #e9edf3}
+.pos-total span{font-size:11px;color:#77859a;font-weight:700}
+.pos-total strong{font:800 22px Manrope;color:#182230}
+.payment-form{border-top:1px solid #edf0f4;padding-top:14px}
+.payment-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.payment-heading strong{font-size:11px;color:#344258}
+.payment-row{display:grid;grid-template-columns:1fr 1fr 18px;gap:8px;margin-bottom:8px}
+.payment-row select,.payment-row input{height:38px;font-size:11px}
+.payment-row .text-button{font-size:16px}
+.payment-hint{font-size:9px;color:#9aa5b3;line-height:1.5;margin:8px 0 12px}
+.payment-form .btn.full{height:46px}
+.receipt-panel{margin-top:16px;max-width:620px}
+.receipt-head{display:flex;justify-content:space-between;align-items:center;gap:15px;padding-bottom:12px;border-bottom:1px dashed #dce3ed}
+.receipt-line,.receipt-total{display:flex;justify-content:space-between;gap:12px;padding:9px 0;font-size:10px;color:#68768b}
+.receipt-line strong,.receipt-total strong{color:#344258}
+.receipt-total{border-top:1px solid #e9edf3;margin-top:5px;padding-top:13px;font-weight:700}
+@media(max-width:1100px){.pos-layout{grid-template-columns:1fr}.pos-products{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:700px){.shift-panel{grid-template-columns:1fr}.shift-form{grid-template-columns:1fr 1fr}.shift-form .btn{grid-column:1/-1}.shift-banner{align-items:flex-start;flex-direction:column}.shift-close{width:100%}.shift-close label{flex:1}.pos-products{grid-template-columns:repeat(2,minmax(0,1fr))}.cart-line{grid-template-columns:minmax(0,1fr) 52px auto 14px}.receipt-head{align-items:flex-start;flex-direction:column}}
+@media print{
+  body *{visibility:hidden!important}
+  #pos-receipt,#pos-receipt *{visibility:visible!important}
+  #pos-receipt{position:absolute;inset:0;width:100%;max-width:none;border:0;box-shadow:none}
+  #pos-receipt button{display:none!important}
+}
