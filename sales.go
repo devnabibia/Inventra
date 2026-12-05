@@ -262,6 +262,7 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	err = withTx(s.db, func(tx dbtx) error {
+		if err := lockSaleForUpdate(tx, databaseDialect(tx), id, tenantIDFromRequest(r)); err != nil { return err }
 		sale, err := getSale(tx, id, tenantIDFromRequest(r))
 		if err != nil {
 			return err
