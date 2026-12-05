@@ -140,9 +140,6 @@ func ensureTenantFoundation(db *sql.DB) error {
 			return fmt.Errorf("add sales customer_id: %w", err)
 		}
 	}
-	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(tenant_id,customer_id)"); err != nil {
-		return fmt.Errorf("index sales customer: %w", err)
-	}
 
 	// Upgrade databases created before sessions were bound to a tenant.
 	rows, err := db.Query("PRAGMA table_info(sessions)")
@@ -223,6 +220,9 @@ func ensureTenantFoundation(db *sql.DB) error {
 		}
 	}
 
+	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(tenant_id,customer_id)"); err != nil {
+		return fmt.Errorf("index sales customer: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit tenant migration: %w", err)
 	}
