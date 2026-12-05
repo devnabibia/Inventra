@@ -88,7 +88,8 @@ For legacy default-tenant requests, send the key as `X-API-Key`. For business ac
 
 | Area | Endpoints |
 |---|---|
-| Health | `GET /health` |\n| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` |
+| Health | `GET /health` |
+| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` |
 | Branches | `POST/GET /branches`, `GET/PATCH /branches/{id}` |
 | Products | `POST/GET /products`, `GET/PATCH/DELETE /products/{id}` |
 | Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements` |
