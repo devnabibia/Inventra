@@ -1,0 +1,107 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// ensureTenantFoundation is an additive, idempotent migration. Existing rows
+// are assigned to the legacy default business so an upgrade preserves data.
+// The legacy handlers do not yet enforce tenant scoping; do not expose this
+// API as a multi-tenant service until every query and mutation is scoped.
+func ensureTenantFoundation(db *sql.DB) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS tenants (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL,
+			slug TEXT NOT NULL UNIQUE,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS users (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+			password_hash TEXT NOT NULL,
+			full_name TEXT NOT NULL,
+			is_active INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS memberships (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			role TEXT NOT NULL CHECK (role IN ('owner','manager','staff')),
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE (tenant_id, user_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS sessions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			token_hash TEXT NOT NULL UNIQUE,
+			expires_at TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)`,
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil {
+			return fmt.Errorf("create tenant foundation: %w", err)
+		}
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tenant migration: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO tenants(id, name, slug)
+		VALUES (1, 'Default Business', 'default')`); err != nil {
+		return fmt.Errorf("seed default tenant: %w", err)
+	}
+
+	// Additive columns keep existing table data and IDs intact. The default
+	// tenant ID ensures legacy write paths continue to belong to the default
+	// business while tenant-aware handlers are introduced in later steps.
+	tables := []string{"branches", "products", "stock", "stock_movements", "sales", "sale_items"}
+	for _, table := range tables {
+		rows, err := tx.Query("PRAGMA table_info(" + table + ")")
+		if err != nil {
+			return fmt.Errorf("inspect %s columns: %w", table, err)
+		}
+		hasTenantID := false
+		for rows.Next() {
+			var cid, notnull, pk int
+			var name, dataType string
+			var defaultValue any
+			if err := rows.Scan(&cid, &name, &dataType, &notnull, &defaultValue, &pk); err != nil {
+				rows.Close()
+				return fmt.Errorf("read %s columns: %w", table, err)
+			}
+			if name == "tenant_id" {
+				hasTenantID = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("finish inspecting %s: %w", table, err)
+		}
+		rows.Close()
+
+		if !hasTenantID {
+			query := "ALTER TABLE " + table + " ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 1"
+			if _, err := tx.Exec(query); err != nil {
+				return fmt.Errorf("add tenant_id to %s: %w", table, err)
+			}
+		}
+		indexName := "idx_" + table + "_tenant_id"
+		if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS " + indexName + " ON " + table + "(tenant_id)"); err != nil {
+			return fmt.Errorf("index %s: %w", table, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit tenant migration: %w", err)
+	}
+	return nil
+}
