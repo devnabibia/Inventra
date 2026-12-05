@@ -94,7 +94,7 @@ func (s *Server) getBranchH(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	b, err := getBranch(s.db, id)
+	b, err := getBranch(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &in); err != nil {
 		return err
 	}
-	if _, err := getBranch(s.db, id); err != nil {
+	if _, err := getBranch(s.db, id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
 	var set setter
@@ -133,7 +133,7 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 	if err := set.apply(s.db, "branches", id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
-	b, err := getBranch(s.db, id)
+	b, err := getBranch(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -215,7 +215,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	id, _ := res.LastInsertId()
-	p, err := getProduct(s.db, id)
+	p, err := getProduct(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -260,7 +260,7 @@ func (s *Server) getProductH(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	p, err := getProduct(s.db, id)
+	p, err := getProduct(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &in); err != nil {
 		return err
 	}
-	if _, err := getProduct(s.db, id); err != nil {
+	if _, err := getProduct(s.db, id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
 	var set setter
@@ -320,7 +320,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) error {
 	if err := set.apply(s.db, "products", id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
-	p, err := getProduct(s.db, id)
+	p, err := getProduct(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func (s *Server) deactivateProduct(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	if _, err := getProduct(s.db, id); err != nil {
+	if _, err := getProduct(s.db, id, tenantIDFromRequest(r)); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`UPDATE products SET is_active = 0 WHERE id = ? AND tenant_id = ?`, id, tenantIDFromRequest(r)); err != nil {
