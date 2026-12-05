@@ -64,6 +64,15 @@ func TestPOSShiftAndSplitPaymentFlow(t *testing.T) {
 	var closed CashierShift
 	do("POST", "/pos/shifts/"+itoa(shift.ID)+"/close", map[string]any{"closing_count":2010.50}, http.StatusOK, &closed)
 	if closed.ExpectedCash != 2005.20 || closed.Difference == nil || *closed.Difference < 5.29 || *closed.Difference > 5.31 { t.Fatalf("cash reconciliation wrong: %+v", closed) }
+	// A closed shift must not accept another checkout.
+	do("POST", "/sales", map[string]any{
+		"branch_id":branch.ID, "shift_id":shift.ID,
+		"items":[]any{map[string]any{"product_id":product.ID,"quantity":1}},
+		"payments":[]any{map[string]any{"method":"cash","amount":10.10}},
+	}, http.StatusConflict, nil)
+	var currentStock []StockOut
+	do("GET", "/stock?branch_id="+itoa(branch.ID), nil, http.StatusOK, &currentStock)
+	if len(currentStock) != 1 || currentStock[0].Quantity != 8 { t.Fatalf("stock changed after rejected closed-shift checkout: %+v", currentStock) }
 	var current map[string]any
 	do("GET", "/pos/shifts/current", nil, http.StatusOK, &current)
 	if current["shift"] != nil { t.Fatalf("closed shift is still current: %+v", current) }
