@@ -96,6 +96,8 @@
       localStorage.setItem('touchin_user', JSON.stringify(user));
       view = 'overview';
       posCart = []; posShift = null; lastReceipt = null;
+      activeCustomer = null; customerSales = []; customers = [];
+      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
       notice = `Switched to ${result.business_name}.`;
       await loadMemberships();
       await refreshData();
@@ -201,7 +203,9 @@
     token = ''; user = null;
     localStorage.removeItem('touchin_token');
     localStorage.removeItem('touchin_user');
-    branches = []; products = []; stock = []; sales = [];
+    branches = []; products = []; stock = []; sales = []; customers = [];
+    suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
+    activeCustomer = null; customerSales = [];
     if (showNotice) notice = 'You have signed out.';
     if (oldToken) fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` } }).catch(() => {});
   }
