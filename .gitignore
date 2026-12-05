@@ -20,3 +20,7 @@ coverage.html
 .vscode/
 .idea/
 .DS_Store
+
+# Svelte/Vite frontend
+node_modules/
+dist/
