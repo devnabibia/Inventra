@@ -130,13 +130,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 	expires := ts(time.Now().UTC().Add(sessionLifetime))
 
 	var identity authIdentity
-	err = withTx(s.db, func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT INTO users(email,password_hash,full_name) VALUES(?,?,?)`, in.Email, passwordHash, in.FullName)
+	err = withTx(s.db, func(tx dbtx) error {
+		userID, err := insertID(tx, databaseDialect(tx), `INSERT INTO users(email,password_hash,full_name) VALUES(?,?,?)`, in.Email, passwordHash, in.FullName)
 		if err != nil { return err }
-		userID, err := res.LastInsertId(); if err != nil { return err }
-		res, err = tx.Exec(`INSERT INTO tenants(name,slug) VALUES(?,?)`, in.BusinessName, slug)
+		tenantID, err := insertID(tx, databaseDialect(tx), `INSERT INTO tenants(name,slug) VALUES(?,?)`, in.BusinessName, slug)
 		if err != nil { return err }
-		tenantID, err := res.LastInsertId(); if err != nil { return err }
 		if _, err = tx.Exec(`INSERT INTO memberships(tenant_id,user_id,role) VALUES(?,?,'owner')`, tenantID, userID); err != nil { return err }
 		if _, err = tx.Exec(`INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(?,?,?)`, userID, tokenHash(token), expires); err != nil { return err }
 		identity = authIdentity{UserID:userID,TenantID:tenantID,Email:in.Email,FullName:in.FullName,Role:"owner"}
