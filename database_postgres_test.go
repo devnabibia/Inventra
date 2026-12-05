@@ -149,6 +149,24 @@ func TestPostgresAPI(t *testing.T) {
 	if count.Status != "applied" || count.Items[0].CountedQuantity != 6 { t.Fatalf("stocktake apply failed: %+v", count) }
 	t.Log("stocktake reconciliation passed")
 
+	var customer Customer
+	res = payload(http.MethodPost, "/customers", registered.Token, `{"name":"CI Customer","phone":"0712345678"}`)
+	read(res, &customer, http.StatusCreated)
+	res = payload(http.MethodPost, "/sales", registered.Token, fmt.Sprintf(
+		`{"branch_id":%d,"customer_id":%d,"items":[{"product_id":%d,"quantity":1}]}`, branch.ID, customer.ID, product.ID))
+	var customerSale Sale
+	read(res, &customerSale, http.StatusCreated)
+	if customerSale.CustomerID == nil || *customerSale.CustomerID != customer.ID { t.Fatalf("sale customer association missing: %+v", customerSale) }
+	var customerList []Customer
+	res = payload(http.MethodGet, "/customers", registered.Token, "")
+	read(res, &customerList, http.StatusOK)
+	if len(customerList) != 1 || customerList[0].SalesCount != 1 { t.Fatalf("customer listing/aggregate failed: %+v", customerList) }
+	var customerHistory []*Sale
+	res = payload(http.MethodGet, fmt.Sprintf("/customers/%d/sales", customer.ID), registered.Token, "")
+	read(res, &customerHistory, http.StatusOK)
+	if len(customerHistory) != 1 || customerHistory[0].ID != customerSale.ID { t.Fatalf("customer sales history failed: %+v", customerHistory) }
+	t.Log("customer directory and linked sales history passed")
+
 	var loggedIn struct { Token string `json:"token"` }
 	res = payload(http.MethodPost, "/auth/login", "", fmt.Sprintf(
 		`{"email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix))
