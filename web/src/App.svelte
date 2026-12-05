@@ -61,6 +61,9 @@
   let lastReceipt = null;
   let pendingOfflineSales = [];
   let syncingOffline = false;
+  let mpesaPhone = '';
+  let paymentIntentId = '';
+  let providerPaymentStatus = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
 
   const nav = [
@@ -573,6 +576,37 @@
     posPayments = posPayments.filter((_, i) => i !== index);
   }
 
+  async function startMpesaPayment() {
+    if (!posTotal || !mpesaPhone.trim()) { error = 'Enter a Kenyan mobile number and add items first.'; return; }
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/payments/mpesa/stkpush', { method: 'POST', body: JSON.stringify({
+        amount: Number(posTotal.toFixed(2)), phone: mpesaPhone.trim(), reference: 'INVENTRA POS', description: 'Inventra POS checkout'
+      }) });
+      paymentIntentId = result.id;
+      providerPaymentStatus = result.status;
+      posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: '' }];
+      notice = 'STK Push sent. Complete the prompt on the customer phone, then check payment status.';
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function checkMpesaPayment() {
+    if (!paymentIntentId) return;
+    busy = true; error = '';
+    try {
+      const result = await api(`/payments/${paymentIntentId}`);
+      providerPaymentStatus = result.status;
+      if (result.status === 'paid') {
+        posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${paymentIntentId}` }];
+        notice = 'M-Pesa payment confirmed by Safaricom. Complete checkout to record the sale.';
+      } else if (result.status === 'failed') {
+        error = 'M-Pesa payment was not completed. You can retry the STK prompt.';
+      } else { notice = 'Payment is still pending. Approve the STK prompt and check again.'; }
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function checkoutPOS(event) {
     event.preventDefault();
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
@@ -896,11 +930,19 @@
               <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
               <form class="payment-form" onsubmit={checkoutPOS}>
                 <div class="payment-heading"><strong>Payment</strong><button type="button" class="text-button" onclick={addPaymentLine} disabled={!posShift}>＋ Split payment</button></div>
+                <div class="provider-payment">
+                  <label>M-Pesa phone number<input bind:value={mpesaPhone} inputmode="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" /></label>
+                  <div class="provider-actions">
+                    <button type="button" class="btn secondary" onclick={startMpesaPayment} disabled={busy || !posShift || !posCart.length}>Send M-Pesa STK Push</button>
+                    {#if paymentIntentId}<button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check payment</button><span class="status-pill">{providerPaymentStatus}</span>{/if}
+                  </div>
+                  <p class="payment-hint">M-Pesa checkout is confirmed by the Daraja callback before the sale can use the payment intent.</p>
+                </div>
                 {#each posPayments as payment, i}
                   <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><input aria-label="Payment reference" bind:value={payment.reference} placeholder="Reference (optional)" /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
                 {/each}
                 <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
-                <p class="payment-hint">M-Pesa and card are currently recorded manually. Live STK Push and card-gateway processing are not connected yet.</p>
+                <p class="payment-hint">Cash remains available. Card gateway checkout is enabled through the payment API once Stripe credentials and webhook are configured.</p>
                 <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
               </form>
             </article>
