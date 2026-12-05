@@ -118,6 +118,7 @@
       view = 'overview';
       posCart = []; posShift = null; lastReceipt = null;
       activeCustomer = null; customerSales = []; customers = [];
+      returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
       suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
       notice = `Switched to ${result.business_name}.`;
       await loadMemberships();
@@ -227,6 +228,7 @@
     branches = []; products = []; stock = []; sales = []; customers = [];
     suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
     activeCustomer = null; customerSales = [];
+    returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
     if (showNotice) notice = 'You have signed out.';
     if (oldToken) fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` } }).catch(() => {});
   }
