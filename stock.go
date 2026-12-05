@@ -43,7 +43,7 @@ func scanMovement(r *sql.Rows) (Movement, error) {
 func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref string, note *string) (int64, error) {
 	if delta > 0 {
 		_, err := q.Exec(`INSERT INTO stock(branch_id, product_id, quantity, tenant_id) VALUES (?, ?, ?, ?)
-			ON CONFLICT(branch_id, product_id) DO UPDATE SET quantity = quantity + excluded.quantity`,
+			ON CONFLICT(branch_id, product_id) DO UPDATE SET quantity = stock.quantity + EXCLUDED.quantity`,
 			branchID, productID, delta, tenantID)
 		if err != nil {
 			return 0, err
