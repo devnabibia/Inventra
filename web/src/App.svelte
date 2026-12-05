@@ -661,6 +661,7 @@
       }) });
       lastReceipt = { ...sale, receiptLines };
       posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }];
+      paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
