@@ -176,6 +176,11 @@ func (s *setter) apply(q dbtx, table string, id, tenantID int64) error {
 
 // ---------------------------------------------------------------- money & time
 
+func boolInt(v bool) int {
+	if v { return 1 }
+	return 0
+}
+
 // Money is stored as integer cents to avoid floating-point drift in sums.
 func toCents(f float64) int64 { return int64(math.Round(f * 100)) }
 func money(c int64) float64   { return float64(c) / 100 }
