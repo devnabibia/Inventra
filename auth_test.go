@@ -369,3 +369,57 @@ func TestOwnerManagesTeamAndSessionsStayInSelectedTenant(t *testing.T) {
 	if ownLogin.Code != http.StatusOK { t.Fatalf("user's own business login after removal: %d %s", ownLogin.Code, ownLogin.Body.String()) }
 	if owner.UserID == other.UserID { t.Fatal("test users unexpectedly share an ID") }
 }
+
+
+func TestUserCanListAndSwitchBetweenBusinessMemberships(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "membership-switch.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+
+	register := func(email, business string) (string, authIdentity) {
+		t.Helper()
+		resp := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+			"business_name": business, "full_name": business + " User",
+			"email": email, "password": "long-test-password-123",
+		}, "")
+		if resp.Code != http.StatusCreated { t.Fatalf("register: %d %s", resp.Code, resp.Body.String()) }
+		var out struct { Token string `json:"token"`; User authIdentity `json:"user"` }
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil { t.Fatal(err) }
+		return out.Token, out.User
+	}
+
+	ownerToken, owner := register("switch-owner@example.test", "Switch Business")
+	_, member := register("switch-member@example.test", "Personal Business")
+	add := authRequest(t, handler, "POST", "/team/members", map[string]string{
+		"email": "switch-member@example.test", "role": "staff",
+	}, ownerToken)
+	if add.Code != http.StatusCreated { t.Fatalf("add member: %d %s", add.Code, add.Body.String()) }
+
+	memberships := authRequest(t, handler, "GET", "/auth/memberships", nil, ownerToken)
+	if memberships.Code != http.StatusOK { t.Fatalf("list memberships: %d %s", memberships.Code, memberships.Body.String()) }
+	var rows []map[string]any
+	if err := json.Unmarshal(memberships.Body.Bytes(), &rows); err != nil { t.Fatal(err) }
+	if len(rows) != 1 { t.Fatalf("owner should have one membership, got %+v", rows) }
+
+	memberLogin := authRequest(t, handler, "POST", "/auth/login", map[string]any{
+		"email": "switch-member@example.test", "password": "long-test-password-123",
+		"tenant_id": member.TenantID,
+	}, "")
+	if memberLogin.Code != http.StatusOK { t.Fatalf("member login: %d %s", memberLogin.Code, memberLogin.Body.String()) }
+	var loggedIn struct { Token string `json:"token"` }
+	if err := json.Unmarshal(memberLogin.Body.Bytes(), &loggedIn); err != nil { t.Fatal(err) }
+
+	switchResp := authRequest(t, handler, "POST", "/auth/switch", map[string]int64{"tenant_id": owner.TenantID}, loggedIn.Token)
+	if switchResp.Code != http.StatusOK { t.Fatalf("switch membership: %d %s", switchResp.Code, switchResp.Body.String()) }
+	var switched struct { Token string `json:"token"`; User authIdentity `json:"user"`; BusinessName string `json:"business_name"` }
+	if err := json.Unmarshal(switchResp.Body.Bytes(), &switched); err != nil { t.Fatal(err) }
+	if switched.User.TenantID != owner.TenantID || switched.User.Role != "staff" || switched.BusinessName != "Switch Business" {
+		t.Fatalf("unexpected switched identity: %+v", switched)
+	}
+	me := authRequest(t, handler, "GET", "/auth/me", nil, switched.Token)
+	if me.Code != http.StatusOK { t.Fatalf("switched session /me: %d %s", me.Code, me.Body.String()) }
+
+	forbidden := authRequest(t, handler, "POST", "/auth/switch", map[string]int64{"tenant_id": member.TenantID + 999}, loggedIn.Token)
+	if forbidden.Code != http.StatusForbidden { t.Fatalf("unauthorized tenant switch status=%d", forbidden.Code) }
+}
