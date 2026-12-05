@@ -2,7 +2,10 @@ module inventory
 
 go 1.26.0
 
-require modernc.org/sqlite v1.61.1
+require (
+	github.com/lib/pq v1.10.9
+	modernc.org/sqlite v1.61.1
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
