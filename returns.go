@@ -60,7 +60,7 @@ func (s *Server) createSaleReturn(w http.ResponseWriter,r *http.Request)error{
 			var returned int64
 			if err=tx.QueryRow(`SELECT COALESCE(SUM(ri.quantity),0) FROM sale_return_items ri JOIN sale_returns sr ON sr.id=ri.return_id AND sr.tenant_id=ri.tenant_id WHERE sr.tenant_id=? AND sr.sale_id=? AND ri.sale_item_id=?`,tenant,saleID,line.SaleItemID).Scan(&returned);err!=nil{return err}
 			if line.Quantity>item.Quantity-returned{return errf(409,"return quantity exceeds the unreturned sold quantity")}
-			price,cost:=toCents(item.UnitPrice),toCents(item.UnitCost);if price>0&&line.Quantity>(1<<62)/price{return errf(422,"refund total is too large")};total+=price*line.Quantity
+			price:=toCents(item.UnitPrice);if price>0&&line.Quantity>(1<<62)/price{return errf(422,"refund total is too large")};total+=price*line.Quantity
 			lines=append(lines,pending{item,line.Quantity})
 		}
 		now:=ts(time.Now());number:=fmt.Sprintf("RET-%s-%d",time.Now().UTC().Format("20060102"),time.Now().UnixNano())
