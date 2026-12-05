@@ -38,6 +38,7 @@ func ensureTenantFoundation(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS sessions (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
 			token_hash TEXT NOT NULL UNIQUE,
 			expires_at TEXT NOT NULL,
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -60,6 +61,34 @@ func ensureTenantFoundation(db *sql.DB) error {
 		if _, err := db.Exec(statement); err != nil {
 			return fmt.Errorf("create tenant foundation: %w", err)
 		}
+	}
+
+	// Upgrade databases created before sessions were bound to a tenant.
+	rows, err := db.Query("PRAGMA table_info(sessions)")
+	if err != nil { return fmt.Errorf("inspect sessions columns: %w", err) }
+	hasSessionTenant := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &dataType, &notnull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("read sessions columns: %w", err)
+		}
+		if name == "tenant_id" { hasSessionTenant = true }
+	}
+	if err := rows.Err(); err != nil { rows.Close(); return err }
+	rows.Close()
+	if !hasSessionTenant {
+		if _, err := db.Exec("ALTER TABLE sessions ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 1"); err != nil {
+			return fmt.Errorf("add session tenant_id: %w", err)
+		}
+		if _, err := db.Exec(`UPDATE sessions SET tenant_id=COALESCE((SELECT tenant_id FROM memberships WHERE memberships.user_id=sessions.user_id ORDER BY memberships.id LIMIT 1),1)`); err != nil {
+			return fmt.Errorf("backfill session tenant_id: %w", err)
+		}
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_tenant_user ON sessions(tenant_id,user_id)"); err != nil {
+		return fmt.Errorf("index sessions tenant: %w", err)
 	}
 
 	tx, err := db.Begin()
