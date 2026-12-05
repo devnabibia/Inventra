@@ -266,6 +266,9 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		var returnCount int64
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sale_returns WHERE tenant_id=? AND sale_id=?`, tenantIDFromRequest(r), id).Scan(&returnCount); err != nil { return err }
+		if returnCount > 0 { return errf(http.StatusConflict, "a sale with recorded returns cannot be voided; return the remaining items separately") }
 		// The status guard makes a double-void impossible even under concurrency.
 		res, err := tx.Exec(`UPDATE sales SET status = 'voided' WHERE id = ? AND tenant_id = ? AND status = 'completed'`, id, tenantIDFromRequest(r))
 		if err != nil {
