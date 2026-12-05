@@ -210,3 +210,35 @@ func TestStaffRoleCannotChangeCatalogButCanReceiveStock(t *testing.T) {
 	allowed := authRequest(t, handler, "POST", "/stock/receive", map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity":3}, account.Token)
 	if allowed.Code != http.StatusCreated { t.Fatalf("staff stock receive status=%d body=%s", allowed.Code, allowed.Body.String()) }
 }
+
+
+func TestProductionRejectsLegacyAPIKeyOwnerBypass(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "production-auth.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+
+	s := newServer(db, "legacy-default-key-that-is-long-enough")
+	s.production = true
+	handler := s.routes()
+
+	legacy := httptest.NewRequest("GET", "/branches", nil)
+	legacy.Header.Set("X-API-Key", "legacy-default-key-that-is-long-enough")
+	legacyResp := httptest.NewRecorder()
+	handler.ServeHTTP(legacyResp, legacy)
+	if legacyResp.Code != http.StatusUnauthorized {
+		t.Fatalf("production accepted legacy API key: status=%d body=%s", legacyResp.Code, legacyResp.Body.String())
+	}
+
+	reg := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+		"business_name": "Production Test", "full_name": "Owner",
+		"email": "production-owner@example.test", "password": "long-test-password-123",
+	}, "")
+	if reg.Code != http.StatusCreated { t.Fatalf("register: %d %s", reg.Code, reg.Body.String()) }
+	var account struct { Token string `json:"token"` }
+	if err := json.Unmarshal(reg.Body.Bytes(), &account); err != nil { t.Fatal(err) }
+
+	allowed := authRequest(t, handler, "POST", "/branches", map[string]string{"code":"PROD-1","name":"Main"}, account.Token)
+	if allowed.Code != http.StatusCreated {
+		t.Fatalf("production bearer session was rejected: status=%d body=%s", allowed.Code, allowed.Body.String())
+	}
+}
