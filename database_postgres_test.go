@@ -123,6 +123,32 @@ func TestPostgresAPI(t *testing.T) {
 	read(res, nil, http.StatusOK)
 	t.Log("sale void passed")
 
+	// Supplier, purchasing and physical stocktake workflows are also exercised
+	// against PostgreSQL so CI validates both database dialects.
+	var supplier Supplier
+	res = payload(http.MethodPost, "/suppliers", registered.Token, `{"name":"CI Supplier","phone":"0700000000"}`)
+	read(res, &supplier, http.StatusCreated)
+	var order PurchaseOrder
+	res = payload(http.MethodPost, "/purchase-orders", registered.Token, fmt.Sprintf(
+		`{"supplier_id":%d,"branch_id":%d,"items":[{"product_id":%d,"quantity":2,"unit_cost":7.25}]}`, supplier.ID, branch.ID, product.ID))
+	read(res, &order, http.StatusCreated)
+	res = payload(http.MethodPost, fmt.Sprintf("/purchase-orders/%d/submit", order.ID), registered.Token, `{}`)
+	read(res, &order, http.StatusOK)
+	res = payload(http.MethodPost, fmt.Sprintf("/purchase-orders/%d/receive", order.ID), registered.Token,
+		fmt.Sprintf(`{"items":[{"item_id":%d,"quantity":2}],"reference":"CI-GRN"}`, order.Items[0].ID))
+	read(res, &order, http.StatusOK)
+	if order.Status != "received" || order.Items[0].QuantityReceived != 2 { t.Fatalf("purchase order receive failed: %+v", order) }
+	t.Log("supplier and purchase order workflow passed")
+
+	var count Stocktake
+	res = payload(http.MethodPost, "/stocktakes", registered.Token,
+		fmt.Sprintf(`{"branch_id":%d,"items":[{"product_id":%d,"counted_quantity":6}]}`, branch.ID, product.ID))
+	read(res, &count, http.StatusCreated)
+	res = payload(http.MethodPost, fmt.Sprintf("/stocktakes/%d/apply", count.ID), registered.Token, `{}`)
+	read(res, &count, http.StatusOK)
+	if count.Status != "applied" || count.Items[0].CountedQuantity != 6 { t.Fatalf("stocktake apply failed: %+v", count) }
+	t.Log("stocktake reconciliation passed")
+
 	var loggedIn struct { Token string `json:"token"` }
 	res = payload(http.MethodPost, "/auth/login", "", fmt.Sprintf(
 		`{"email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix))
