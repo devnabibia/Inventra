@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -79,10 +78,17 @@ func (s *Server) applyStocktake(w http.ResponseWriter,r *http.Request) error {
 		var branch int64;var number string
 		if err=tx.QueryRow(`SELECT branch_id,count_number FROM stocktakes WHERE id=? AND tenant_id=?`,id,tenant).Scan(&branch,&number);err!=nil{return err}
 		rows,err:=tx.Query(`SELECT product_id,expected_quantity,counted_quantity FROM stocktake_items WHERE tenant_id=? AND stocktake_id=? ORDER BY id`,tenant,id);if err!=nil{return err}
-		type variance struct{product,delta int64};changes:=[]variance{}
-		for rows.Next(){var product,expected,counted int64;if err=rows.Scan(&product,&expected,&counted);err!=nil{rows.Close();return err};if delta:=counted-expected;delta!=0{changes=append(changes,variance{product,delta})}}
+		type countLine struct{product,counted int64};changes:=[]countLine{}
+		for rows.Next(){var product,expected,counted int64;if err=rows.Scan(&product,&expected,&counted);err!=nil{rows.Close();return err};changes=append(changes,countLine{product,counted})}
 		if err=rows.Err();err!=nil{rows.Close();return err};rows.Close()
-		for _,change:=range changes{note:="Physical stocktake variance";if _,err=changeStock(tx,tenant,branch,change.product,change.delta,"stocktake_adjust",number,&note);err!=nil{return err}}
+		for _,line:=range changes{
+			var current int64
+			err=tx.QueryRow(`SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?`,tenant,branch,line.product).Scan(&current)
+			if err!=nil&&!errors.Is(err,sql.ErrNoRows){return err};if errors.Is(err,sql.ErrNoRows){current=0}
+			delta:=line.counted-current
+			if _,err=tx.Exec(`UPDATE stocktake_items SET expected_quantity=? WHERE tenant_id=? AND stocktake_id=? AND product_id=?`,current,tenant,id,line.product);err!=nil{return err}
+			if delta!=0{note:="Physical stocktake variance";if _,err=changeStock(tx,tenant,branch,line.product,delta,"stocktake_adjust",number,&note);err!=nil{return err}}
+		}
 		return nil
 	})
 	if e!=nil{return e};v,e:=loadStocktake(s.db,id,tenant);if e!=nil{return e};return writeJSON(w,200,v)
