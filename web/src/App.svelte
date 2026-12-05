@@ -64,6 +64,8 @@
   let mpesaPhone = '';
   let paymentIntentId = '';
   let providerPaymentStatus = '';
+  let cardIntentId = '';
+  let cardPaymentStatus = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
 
   const nav = [
@@ -591,6 +593,37 @@
     finally { busy = false; }
   }
 
+  async function startCardPayment() {
+    if (!posTotal) { error = 'Add items to the cart first.'; return; }
+    const checkoutWindow = window.open('about:blank', '_blank');
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/payments/card/checkout', { method: 'POST', body: JSON.stringify({
+        amount: Number(posTotal.toFixed(2)), description: 'Inventra POS checkout'
+      }) });
+      cardIntentId = result.id; cardPaymentStatus = result.status;
+      if (checkoutWindow) checkoutWindow.location.href = result.checkout_url;
+      else window.location.href = result.checkout_url;
+      notice = 'Secure card checkout opened. Complete payment, then check its status here.';
+    } catch (err) { if (checkoutWindow) checkoutWindow.close(); error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function checkCardPayment() {
+    if (!cardIntentId) return;
+    busy = true; error = '';
+    try {
+      const result = await api(`/payments/${cardIntentId}`);
+      cardPaymentStatus = result.status;
+      if (result.status === 'paid') {
+        posPayments = [{ method: 'card', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${cardIntentId}` }];
+        notice = 'Card payment confirmed by Stripe. Complete checkout to record the sale.';
+      } else if (result.status === 'failed') { error = 'Card payment was not completed.'; }
+      else { notice = 'Card payment is still pending confirmation.'; }
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function checkMpesaPayment() {
     if (!paymentIntentId) return;
     busy = true; error = '';
@@ -934,7 +967,9 @@
                   <label>M-Pesa phone number<input bind:value={mpesaPhone} inputmode="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" /></label>
                   <div class="provider-actions">
                     <button type="button" class="btn secondary" onclick={startMpesaPayment} disabled={busy || !posShift || !posCart.length}>Send M-Pesa STK Push</button>
-                    {#if paymentIntentId}<button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check payment</button><span class="status-pill">{providerPaymentStatus}</span>{/if}
+                    {#if paymentIntentId}<button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check M-Pesa</button><span class="status-pill">{providerPaymentStatus}</span>{/if}
+                    <button type="button" class="btn secondary" onclick={startCardPayment} disabled={busy || !posShift || !posCart.length}>Pay by card</button>
+                    {#if cardIntentId}<button type="button" class="btn secondary" onclick={checkCardPayment} disabled={busy}>Check card</button><span class="status-pill">{cardPaymentStatus}</span>{/if}
                   </div>
                   <p class="payment-hint">M-Pesa checkout is confirmed by the Daraja callback before the sale can use the payment intent.</p>
                 </div>
