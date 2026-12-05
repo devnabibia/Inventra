@@ -47,7 +47,9 @@ func TestSaleIdempotencyPreventsDuplicateOfflineRetries(t *testing.T) {
 	if second.Code!=http.StatusOK { t.Fatalf("retry: %d %s",second.Code,second.Body.String()) }
 	var secondSale Sale; _=json.Unmarshal(second.Body.Bytes(),&secondSale)
 	if firstSale.ID!=secondSale.ID { t.Fatalf("retry created a second sale: first=%d second=%d",firstSale.ID,secondSale.ID) }
+	var tenantID int64
+	if err:=db.QueryRow("SELECT tenant_id FROM branches WHERE id=?",branch.ID).Scan(&tenantID); err!=nil { t.Fatal(err) }
 	var remaining int64
-	if err:=db.QueryRow("SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?",1,branch.ID,product.ID).Scan(&remaining); err!=nil { t.Fatal(err) }
+	if err:=db.QueryRow("SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?",tenantID,branch.ID,product.ID).Scan(&remaining); err!=nil { t.Fatal(err) }
 	if remaining!=3 { t.Fatalf("stock after retry=%d, want 3",remaining) }
 }
