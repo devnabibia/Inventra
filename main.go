@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	"strings"
 )
 
 const schema = `
@@ -112,6 +113,11 @@ func newServer(db *sql.DB, apiKey string) *Server { return &Server{db: db, apiKe
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /auth/register", wrap(s.register))
+	mux.HandleFunc("POST /auth/login", wrap(s.login))
+	mux.HandleFunc("GET /auth/me", wrap(s.me))
+	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
+
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -161,7 +167,7 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get("X-API-Key"))
-		if r.URL.Path != "/health" && subtle.ConstantTimeCompare(got, []byte(s.apiKey)) != 1 {
+		if r.URL.Path != "/health" && !strings.HasPrefix(r.URL.Path, "/auth/") && subtle.ConstantTimeCompare(got, []byte(s.apiKey)) != 1 {
 			_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or missing API key"})
 			return
 		}
