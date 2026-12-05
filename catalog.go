@@ -125,7 +125,7 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 		set.add("address", *in.Address)
 	}
 	if in.IsActive != nil {
-		set.add("is_active", *in.IsActive)
+		set.add("is_active", boolInt(*in.IsActive))
 	}
 	if err := set.apply(s.db, "branches", id, tenantIDFromRequest(r)); err != nil {
 		return err
