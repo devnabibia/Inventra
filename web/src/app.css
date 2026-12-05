@@ -182,3 +182,6 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
 .team-member-copy small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .team-member select{max-width:125px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:white;color:var(--ink);font-size:12px}
 @media(max-width:620px){.team-member{flex-wrap:wrap}.team-member-copy{min-width:calc(100% - 55px)}.team-member select{margin-left:48px}}
+
+.workspace-switch{max-width:230px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font-size:12px}
+@media(max-width:700px){.workspace-switch{max-width:145px}}
