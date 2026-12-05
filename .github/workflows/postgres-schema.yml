@@ -29,9 +29,17 @@ jobs:
           --health-retries 10
     env:
       PGPASSWORD: inventra_test
+      INVENTRA_TEST_POSTGRES_URL: postgres://inventra:inventra_test@localhost:5432/inventra_test?sslmode=disable
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download Go dependencies
+        run: go mod download
       - name: Apply schema migrations
         run: |
           set -euo pipefail
@@ -89,3 +97,6 @@ jobs:
             END IF;
           END $$;
           SQL
+
+      - name: Exercise Go API against PostgreSQL
+        run: go test -race -run '^TestPostgresAPI$' -v ./...
