@@ -108,6 +108,7 @@ func openDB(path string) (*sql.DB, error) {
 type Server struct {
 	db     *sql.DB
 	apiKey string
+	corsOrigins []string
 	authMu sync.Mutex
 	authAttempts map[string]authAttemptWindow
 }
@@ -161,7 +162,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /reports/low-stock", wrap(s.lowStock))
 	mux.HandleFunc("GET /reports/inventory-valuation", wrap(s.inventoryValuation))
 
-	return securityHeaders(recoverMW(logMW(s.authMW(mux))))
+	return securityHeaders(recoverMW(logMW(s.corsMW(s.authMW(mux)))))
 }
 
 // ---------------------------------------------------------------- middleware
@@ -180,6 +181,35 @@ func roleFromRequest(r *http.Request) string {
 		return id.Role
 	}
 	return "owner" // legacy API-key and local development compatibility
+}
+
+func splitCSV(value string) []string {
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" { out = append(out, item) }
+	}
+	return out
+}
+
+func (s *Server) corsMW(next http.Handler) http.Handler {
+	allowed := make(map[string]struct{}, len(s.corsOrigins))
+	for _, origin := range s.corsOrigins { allowed[origin] = struct{}{} }
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			if _, ok := allowed[origin]; !ok {
+				_ = writeJSON(w, http.StatusForbidden, map[string]string{"error":"origin is not allowed"})
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-API-Key")
+			w.Header().Set("Access-Control-Max-Age", "600")
+			if r.Method == http.MethodOptions { w.WriteHeader(http.StatusNoContent); return }
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) authMW(next http.Handler) http.Handler {
@@ -298,7 +328,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              getenv("ADDR", ":8080"),
-		Handler:           newServer(db, apiKey).routes(),
+		Handler:           func() http.Handler { server := newServer(db, apiKey); server.corsOrigins = splitCSV(os.Getenv("CORS_ORIGINS")); return server.routes() }(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
