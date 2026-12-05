@@ -57,12 +57,9 @@ func (s *Server) createBranch(w http.ResponseWriter, r *http.Request) error {
 	if in.Name == "" {
 		return errf(http.StatusUnprocessableEntity, "name is required")
 	}
-	res, err := s.db.Exec(`INSERT INTO branches(code, name, address, tenant_id) VALUES (?, ?, ?, ?)`,
+	id, err := insertID(s.db, s.db.dialect, `INSERT INTO branches(code, name, address, tenant_id) VALUES (?, ?, ?, ?)`,
 		in.Code, in.Name, in.Address, tenantIDFromRequest(r))
-	if err != nil {
-		return err
-	}
-	id, _ := res.LastInsertId()
+	if err != nil { return err }
 	b, err := getBranch(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
@@ -208,13 +205,10 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 	case reorder < 0:
 		return errf(http.StatusUnprocessableEntity, "reorder_level must be >= 0")
 	}
-	res, err := s.db.Exec(`INSERT INTO products(sku, name, category, unit_price_cents, cost_price_cents, reorder_level, tenant_id)
+	id, err := insertID(s.db, s.db.dialect, `INSERT INTO products(sku, name, category, unit_price_cents, cost_price_cents, reorder_level, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		in.SKU, in.Name, in.Category, toCents(in.UnitPrice), toCents(in.CostPrice), reorder, tenantIDFromRequest(r))
-	if err != nil {
-		return err
-	}
-	id, _ := res.LastInsertId()
+	if err != nil { return err }
 	p, err := getProduct(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
