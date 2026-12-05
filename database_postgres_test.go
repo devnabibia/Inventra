@@ -69,6 +69,16 @@ func TestPostgresAPI(t *testing.T) {
 	if product.ID < 1 { t.Fatal("product insert did not return a generated ID") }
 	t.Log("product creation passed")
 
+	// PostgreSQL stores is_active as an integer; exercise bool-to-integer updates.
+	res = payload(http.MethodPatch, fmt.Sprintf("/products/%d", product.ID), registered.Token, `{"is_active":false}`)
+	var updatedProduct Product
+	read(res, &updatedProduct, http.StatusOK)
+	if updatedProduct.IsActive { t.Fatal("product should be inactive after update") }
+	res = payload(http.MethodPatch, fmt.Sprintf("/products/%d", product.ID), registered.Token, `{"is_active":true}`)
+	read(res, &updatedProduct, http.StatusOK)
+	if !updatedProduct.IsActive { t.Fatal("product should be active after reactivation") }
+	t.Log("product active flag updates passed")
+
 	res = payload(http.MethodPost, "/stock/receive", registered.Token,
 		fmt.Sprintf(`{"branch_id":%d,"product_id":%d,"quantity":5,"reference":"CI"}`, branch.ID, product.ID))
 	read(res, nil, http.StatusCreated)
