@@ -92,3 +92,54 @@ func TestAuthAttemptLimiterCapsRequestsPerIP(t *testing.T) {
 	req.RemoteAddr = "203.0.113.9:4321"
 	if !s.allowAuthAttempt(req, 10) { t.Fatal("a separate client IP should have its own window") }
 }
+
+func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "tenant-isolation.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "legacy-default-key-that-is-long-enough").routes()
+
+	register := func(email, business string) string {
+		t.Helper()
+		resp := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+			"business_name": business, "full_name": business + " Owner",
+			"email": email, "password": "long-test-password-123",
+		}, "")
+		if resp.Code != http.StatusCreated { t.Fatalf("register %s: %d %s", email, resp.Code, resp.Body.String()) }
+		var payload struct { Token string `json:"token"`; User authIdentity `json:"user"` }
+		if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil { t.Fatal(err) }
+		if payload.Token == "" || payload.User.TenantID <= 1 { t.Fatalf("unexpected tenant identity: %+v", payload.User) }
+		return payload.Token
+	}
+	tokenA := register("owner-a@example.test", "Business A")
+	tokenB := register("owner-b@example.test", "Business B")
+
+	create := authRequest(t, handler, "POST", "/branches", map[string]string{"code":"MAIN-A","name":"Business A Main"}, tokenA)
+	if create.Code != http.StatusCreated { t.Fatalf("create branch: %d %s", create.Code, create.Body.String()) }
+	var branch Branch
+	if err := json.Unmarshal(create.Body.Bytes(), &branch); err != nil { t.Fatal(err) }
+
+	listA := authRequest(t, handler, "GET", "/branches", nil, tokenA)
+	if listA.Code != http.StatusOK { t.Fatalf("list A: %d %s", listA.Code, listA.Body.String()) }
+	var branchesA []Branch
+	if err := json.Unmarshal(listA.Body.Bytes(), &branchesA); err != nil { t.Fatal(err) }
+	if len(branchesA) != 1 || branchesA[0].ID != branch.ID { t.Fatalf("tenant A branches: %+v", branchesA) }
+
+	listB := authRequest(t, handler, "GET", "/branches", nil, tokenB)
+	if listB.Code != http.StatusOK { t.Fatalf("list B: %d %s", listB.Code, listB.Body.String()) }
+	var branchesB []Branch
+	if err := json.Unmarshal(listB.Body.Bytes(), &branchesB); err != nil { t.Fatal(err) }
+	if len(branchesB) != 0 { t.Fatalf("tenant B saw tenant A branches: %+v", branchesB) }
+
+	getB := authRequest(t, handler, "GET", "/branches/"+itoa(branch.ID), nil, tokenB)
+	if getB.Code != http.StatusNotFound { t.Fatalf("cross-tenant branch lookup status=%d body=%s", getB.Code, getB.Body.String()) }
+
+	legacy := httptest.NewRequest("GET", "/branches", nil)
+	legacy.Header.Set("X-API-Key", "legacy-default-key-that-is-long-enough")
+	legacyResp := httptest.NewRecorder()
+	handler.ServeHTTP(legacyResp, legacy)
+	if legacyResp.Code != http.StatusOK { t.Fatalf("legacy default tenant list status=%d", legacyResp.Code) }
+	var legacyBranches []Branch
+	if err := json.Unmarshal(legacyResp.Body.Bytes(), &legacyBranches); err != nil { t.Fatal(err) }
+	if len(legacyBranches) != 0 { t.Fatalf("legacy default tenant saw another tenant's data: %+v", legacyBranches) }
+}
