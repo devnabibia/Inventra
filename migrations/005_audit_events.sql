@@ -13,3 +13,5 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_created
   ON audit_events (tenant_id, id DESC);
+
+ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
