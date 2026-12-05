@@ -216,6 +216,10 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 			shiftValue = in.ShiftID
 		}
 		for _, payment := range payments {
+			if err := consumePaymentIntent(tx, tenantIDFromRequest(r), saleID,
+				strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`INSERT INTO sale_payments(tenant_id, sale_id, cashier_shift_id, method, amount_cents, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantIDFromRequest(r), saleID, shiftValue, strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference, ts(time.Now())); err != nil { return err }
 		}
 		if idempotencyKey != "" {
