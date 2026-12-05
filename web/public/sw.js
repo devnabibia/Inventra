@@ -10,5 +10,14 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/sales') || url.pathname.startsWith('/pos/')) return;
   if (url.origin !== self.location.origin) return;
-  event.respondWith(fetch(event.request).catch(() => caches.match(event.request).then(hit => hit || caches.match('/index.html'))));
+  event.respondWith(caches.match(event.request).then(hit => {
+    if (hit) return hit;
+    return fetch(event.request).then(response => {
+      if (response.ok && response.type === 'basic') {
+        const copy = response.clone();
+        caches.open(CACHE).then(cache => cache.put(event.request, copy));
+      }
+      return response;
+    }).catch(() => caches.match('/index.html'));
+  }));
 });
