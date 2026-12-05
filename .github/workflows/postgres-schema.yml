@@ -48,7 +48,8 @@ jobs:
             migrations/002_tenant_integrity_and_rls.sql \
             migrations/003_stock_upsert_compatibility.sql \
             migrations/004_default_tenant_seed.sql \
-            migrations/005_audit_events.sql
+            migrations/005_audit_events.sql \
+            migrations/006_session_tenant_binding.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
