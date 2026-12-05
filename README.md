@@ -21,7 +21,7 @@ Inventra is a Go-based, multi-branch inventory and sales platform for small and 
 - Svelte 5 + Vite dashboard in [`web/`](web/README.md)
 - Go (version declared in [go.mod](go.mod))
 - `net/http` with method-aware routing
-- SQLite using the pure-Go `modernc.org/sqlite` driver
+- SQLite for local development and PostgreSQL for hosted deployments (`github.com/lib/pq`)
 - Docker multi-stage build
 
 Money is stored as integer cents. Sales retain the unit price and cost at the time of sale, so historical reports are not changed by later product edits.
@@ -54,7 +54,8 @@ The API listens on `http://localhost:8080` by default.
 | Variable | Default | Purpose |
 |---|---|---|
 | `ADDR` | `:8080` | HTTP listen address |
-| `DB_PATH` | `inventory.db` | SQLite database path |
+| `DATABASE_URL` | empty | Optional PostgreSQL connection URL; when set, PostgreSQL replaces SQLite |
+| `DB_PATH` | `inventory.db` | SQLite database path when `DATABASE_URL` is empty |
 | `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests |
 | `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
@@ -117,15 +118,15 @@ List endpoints support `limit` and `offset`. Date filters accept RFC 3339 timest
 
 ## Authentication and tenant isolation
 
-Registration creates a business tenant, an owner membership and a bearer session in one database transaction. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; session tokens are random values and only their SHA-256 hashes are stored in SQLite. Sessions expire after 30 days.
+Registration creates a business tenant, an owner membership and a bearer session in one database transaction. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; session tokens are random values and only their SHA-256 hashes are stored in the selected database. Sessions expire after 30 days.
 
 Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. Owner and manager memberships can manage branches and products. Staff memberships can perform stock operations and sales actions; read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
 
-On startup, Inventra creates tenant, user, membership and session tables, adds `tenant_id` columns to existing inventory tables, and assigns pre-existing rows to the `default` tenant. The migration is additive and repeatable. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins.
+When `DATABASE_URL` is set, Inventra connects to PostgreSQL and expects the committed SQL migrations in `migrations/` to have been applied first. Without it, Inventra uses SQLite and runs the additive local schema migration automatically. Existing SQLite data is not automatically copied to PostgreSQL; migrate it with a reviewed export/import before switching a live installation. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins.
 
 **Known limitation:** branch codes and product SKUs still use legacy global uniqueness constraints. Different businesses cannot yet reuse the same code or SKU. A safe SQLite table-rebuild migration is required before those constraints can become tenant-scoped.
 
-The legacy API key remains available for the original default tenant during migration. Treat it as a powerful administrator credential; do not distribute it to normal business users. Use HTTPS outside local development and never expose an instance with an empty API key.
+The legacy API key remains available for the original default tenant during migration. Keep `DATABASE_URL` server-side only; never place a database password or privileged connection string in the Svelte frontend. Treat it as a powerful administrator credential; do not distribute it to normal business users. Use HTTPS outside local development and never expose an instance with an empty API key.
 
 ## Quality checks
 
