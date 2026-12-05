@@ -171,6 +171,16 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PATCH /products/{id}", s.requireRoles(wrap(s.updateProduct), "owner", "manager"))
 	mux.HandleFunc("DELETE /products/{id}", s.requireRoles(wrap(s.deactivateProduct), "owner", "manager"))
 
+	mux.HandleFunc("POST /suppliers", s.requireRoles(wrap(s.createSupplier), "owner", "manager"))
+	mux.HandleFunc("GET /suppliers", wrap(s.listSuppliers))
+	mux.HandleFunc("PATCH /suppliers/{id}", s.requireRoles(wrap(s.updateSupplier), "owner", "manager"))
+	mux.HandleFunc("POST /purchase-orders", s.requireRoles(wrap(s.createPurchaseOrder), "owner", "manager"))
+	mux.HandleFunc("GET /purchase-orders", wrap(s.listPurchaseOrders))
+	mux.HandleFunc("GET /purchase-orders/{id}", wrap(s.getPurchaseOrder))
+	mux.HandleFunc("POST /purchase-orders/{id}/submit", s.requireRoles(wrap(s.submitPurchaseOrder), "owner", "manager"))
+	mux.HandleFunc("POST /purchase-orders/{id}/receive", s.requireRoles(wrap(s.receivePurchaseOrder), "owner", "manager"))
+	mux.HandleFunc("POST /purchase-orders/{id}/cancel", s.requireRoles(wrap(s.cancelPurchaseOrder), "owner", "manager"))
+
 	mux.HandleFunc("GET /stock", wrap(s.listStock))
 	mux.HandleFunc("POST /stock/receive", wrap(s.receiveStock))
 	mux.HandleFunc("POST /stock/adjust", wrap(s.adjustStock))
