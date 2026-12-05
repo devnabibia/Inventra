@@ -104,12 +104,44 @@ func ensureTenantFoundation(db *sql.DB) error {
 			counted_quantity INTEGER NOT NULL CHECK(counted_quantity >= 0),
 			UNIQUE(tenant_id,stocktake_id,product_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS customers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			name TEXT NOT NULL, phone TEXT, email TEXT, address TEXT, tax_number TEXT, notes TEXT,
+			is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_customers_tenant_name ON customers(tenant_id,name)`,
 		`CREATE INDEX IF NOT EXISTS idx_stocktake_items_stocktake ON stocktake_items(tenant_id,stocktake_id)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
 			return fmt.Errorf("create tenant foundation: %w", err)
 		}
+	}
+
+	// Add the customer link to legacy sales tables without rebuilding existing data.
+	salesColumns, err := db.Query("PRAGMA table_info(sales)")
+	if err != nil { return fmt.Errorf("inspect sales columns: %w", err) }
+	hasCustomerID := false
+	for salesColumns.Next() {
+		var cid, notnull, pk int
+		var name, dataType string
+		var defaultValue any
+		if err := salesColumns.Scan(&cid, &name, &dataType, &notnull, &defaultValue, &pk); err != nil {
+			salesColumns.Close()
+			return fmt.Errorf("read sales columns: %w", err)
+		}
+		if name == "customer_id" { hasCustomerID = true }
+	}
+	if err := salesColumns.Err(); err != nil { salesColumns.Close(); return err }
+	salesColumns.Close()
+	if !hasCustomerID {
+		if _, err := db.Exec("ALTER TABLE sales ADD COLUMN customer_id INTEGER"); err != nil {
+			return fmt.Errorf("add sales customer_id: %w", err)
+		}
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(tenant_id,customer_id)"); err != nil {
+		return fmt.Errorf("index sales customer: %w", err)
 	}
 
 	// Upgrade databases created before sessions were bound to a tenant.
