@@ -167,6 +167,19 @@ func TestPostgresAPI(t *testing.T) {
 	if len(customerHistory) != 1 || customerHistory[0].ID != customerSale.ID { t.Fatalf("customer sales history failed: %+v", customerHistory) }
 	t.Log("customer directory and linked sales history passed")
 
+	var expense Expense
+	res = payload(http.MethodPost, "/expenses", registered.Token, fmt.Sprintf(
+		`{"branch_id":%d,"category":"Utilities","description":"CI electricity","amount":10,"spent_at":"%s"}`, branch.ID, time.Now().UTC().Format("2006-01-02")))
+	read(res, &expense, http.StatusCreated)
+	var finance map[string]any
+	res = payload(http.MethodGet, "/reports/financial-summary", registered.Token, "")
+	read(res, &finance, http.StatusOK)
+	if finance["expenses"].(float64) != 10 || finance["expense_count"].(float64) != 1 { t.Fatalf("financial summary expense totals wrong: %+v", finance) }
+	res = payload(http.MethodPost, fmt.Sprintf("/expenses/%d/void", expense.ID), registered.Token, "")
+	read(res, &expense, http.StatusOK)
+	if expense.VoidedAt == nil { t.Fatalf("expense void did not persist: %+v", expense) }
+	t.Log("expense ledger and financial summary passed")
+
 	var loggedIn struct { Token string `json:"token"` }
 	res = payload(http.MethodPost, "/auth/login", "", fmt.Sprintf(
 		`{"email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix))
