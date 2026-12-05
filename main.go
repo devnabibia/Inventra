@@ -171,6 +171,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PATCH /products/{id}", s.requireRoles(wrap(s.updateProduct), "owner", "manager"))
 	mux.HandleFunc("DELETE /products/{id}", s.requireRoles(wrap(s.deactivateProduct), "owner", "manager"))
 
+	mux.HandleFunc("POST /customers", s.requireRoles(wrap(s.createCustomer), "owner", "manager"))
+	mux.HandleFunc("GET /customers", wrap(s.listCustomers))
+	mux.HandleFunc("PATCH /customers/{id}", s.requireRoles(wrap(s.updateCustomer), "owner", "manager"))
+	mux.HandleFunc("GET /customers/{id}/sales", wrap(s.customerSales))
+
 	mux.HandleFunc("POST /suppliers", s.requireRoles(wrap(s.createSupplier), "owner", "manager"))
 	mux.HandleFunc("GET /suppliers", wrap(s.listSuppliers))
 	mux.HandleFunc("PATCH /suppliers/{id}", s.requireRoles(wrap(s.updateSupplier), "owner", "manager"))
