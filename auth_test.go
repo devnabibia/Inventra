@@ -143,3 +143,31 @@ func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
 	if err := json.Unmarshal(legacyResp.Body.Bytes(), &legacyBranches); err != nil { t.Fatal(err) }
 	if len(legacyBranches) != 0 { t.Fatalf("legacy default tenant saw another tenant's data: %+v", legacyBranches) }
 }
+
+func TestStaffRoleCannotChangeCatalogButCanReceiveStock(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "roles.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+	reg := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+		"business_name":"Role Test","full_name":"Owner","email":"owner-role@example.test","password":"long-test-password-123",
+	}, "")
+	if reg.Code != http.StatusCreated { t.Fatalf("register: %d %s", reg.Code, reg.Body.String()) }
+	var account struct { Token string `json:"token"`; User authIdentity `json:"user"` }
+	if err := json.Unmarshal(reg.Body.Bytes(), &account); err != nil { t.Fatal(err) }
+
+	branchResp := authRequest(t, handler, "POST", "/branches", map[string]string{"code":"ROLE-B","name":"Role Branch"}, account.Token)
+	if branchResp.Code != http.StatusCreated { t.Fatalf("create branch: %d %s", branchResp.Code, branchResp.Body.String()) }
+	var branch Branch
+	if err := json.Unmarshal(branchResp.Body.Bytes(), &branch); err != nil { t.Fatal(err) }
+	productResp := authRequest(t, handler, "POST", "/products", map[string]any{"sku":"ROLE-P","name":"Role Product","unit_price":5}, account.Token)
+	if productResp.Code != http.StatusCreated { t.Fatalf("create product: %d %s", productResp.Code, productResp.Body.String()) }
+	var product Product
+	if err := json.Unmarshal(productResp.Body.Bytes(), &product); err != nil { t.Fatal(err) }
+
+	if _, err := db.Exec("UPDATE memberships SET role='staff' WHERE user_id=?", account.User.UserID); err != nil { t.Fatal(err) }
+	denied := authRequest(t, handler, "POST", "/products", map[string]any{"sku":"BLOCKED","name":"Blocked","unit_price":1}, account.Token)
+	if denied.Code != http.StatusForbidden { t.Fatalf("staff catalog write status=%d body=%s", denied.Code, denied.Body.String()) }
+	allowed := authRequest(t, handler, "POST", "/stock/receive", map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity":3}, account.Token)
+	if allowed.Code != http.StatusCreated { t.Fatalf("staff stock receive status=%d body=%s", allowed.Code, allowed.Body.String()) }
+}
