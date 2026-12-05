@@ -71,6 +71,24 @@
     { id: 'activity', label: 'Activity log', icon: '◷' }
   ];
 
+  async function downloadCSV(resource) {
+    error = '';
+    try {
+      const response = await fetch(`${API_BASE}/exports/${resource}.csv`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || `Export failed (${response.status})`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url; link.download = `inventra-${resource}.csv`;
+      document.body.appendChild(link); link.click(); link.remove();
+      URL.revokeObjectURL(url);
+      notice = `${resource} CSV export is ready.`;
+    } catch (err) { error = err.message; }
+  }
+
   async function api(path, options = {}) {
     const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers };
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
@@ -633,7 +651,7 @@
             <article class="panel"><div class="panel-heading"><div><h3>Your branches</h3><p>{branches.length} locations</p></div></div>{#if branches.length}<div class="branch-list">{#each branches as branch}<div class="branch-item"><span class="branch-icon">⌂</span><div><strong>{branch.name}</strong><small>{branch.code} · {branch.address || 'No address added'}</small></div><span class:inactive={!branch.is_active} class="status-pill">{branch.is_active ? 'Active' : 'Inactive'}</span></div>{/each}</div>{:else}<div class="empty-state small"><strong>No branches yet</strong><p>Add your first business location.</p></div>{/if}</article>
           </section>
         {:else if view === 'stock'}
-          <div class="page-heading"><div><span class="eyebrow">INVENTORY OPERATIONS</span><h1>Stock control</h1><p>Review quantities and record incoming stock.</p></div></div>
+          <div class="page-heading"><div><span class="eyebrow">INVENTORY OPERATIONS</span><h1>Stock control</h1><p>Review quantities and record incoming stock.</p></div><button class="btn secondary" onclick={() => downloadCSV('stock')}>Export stock CSV ↓</button></div>
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Receive stock</h3><p>Incoming quantities are added to the stock ledger</p></div></div><form class="form-stack compact" onsubmit={receiveStock}><label>Branch<select bind:value={stockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={stockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity received<input type="number" min="1" step="1" bind:value={stockForm.quantity} required /></label><label>Note<input bind:value={stockForm.note} placeholder="Supplier delivery, purchase order…" /></label><button class="btn primary" disabled={busy || !branches.length || !products.length}>Record receipt <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
@@ -766,7 +784,7 @@
             </section>
           {/if}
         {:else if view === 'finance'}
-          <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div>
+          <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
           <section class="metric-grid report-metrics">
             <article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(financialSummary.revenue)}</strong><small>{financialSummary.orders} completed sales</small></article>
             <article class="metric-card"><div class="metric-top"><span>Cost of goods</span><span class="metric-icon blue">▦</span></div><strong>{money(financialSummary.cost_of_goods)}</strong><small>Recorded product costs</small></article>
@@ -832,7 +850,7 @@
             </section>
           {/if}
         {:else if view === 'sales'}
-          <div class="page-heading"><div><span class="eyebrow">REVENUE</span><h1>Sales</h1><p>Record transactions and keep sales history accurate.</p></div></div>
+          <div class="page-heading"><div><span class="eyebrow">REVENUE</span><h1>Sales</h1><p>Record transactions and keep sales history accurate.</p></div><button class="btn secondary" onclick={() => downloadCSV('sales')}>Export sales CSV ↓</button></div>
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Record a sale</h3><p>Stock is deducted automatically after a successful sale</p></div></div><form class="form-stack compact" onsubmit={createSale}><label>Branch<select bind:value={saleForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={saleForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><div class="field-row"><label>Quantity<input type="number" min="1" step="1" bind:value={saleForm.quantity} required /></label><label>Customer profile (optional)<select bind:value={saleForm.customer_id}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name}</option>{/each}</select></label></div><button class="btn primary" disabled={busy || !branches.length || !products.length}>Complete sale <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Recent transactions</h3><p>Latest 10 sales</p></div></div>{#if sales.length}<div class="table-wrap"><table><thead><tr><th>Sale</th><th>Date</th><th class="right">Total</th><th>Status</th><th></th></tr></thead><tbody>{#each sales as sale}<tr><td class="strong">#{sale.id}<small class="sub-cell">{sale.customer || 'Walk-in'}</small></td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td>{#if sale.status === 'completed'}<button class="text-button danger-text" disabled={busy} onclick={() => voidSale(sale.id)}>Void</button>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No sales yet</strong><p>Completed sales will appear here.</p></div>{/if}</article>
