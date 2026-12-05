@@ -28,14 +28,14 @@ import (
 const schema = `
 CREATE TABLE IF NOT EXISTS branches (
 	id        INTEGER PRIMARY KEY AUTOINCREMENT,
-	code      TEXT NOT NULL UNIQUE,
+	code      TEXT NOT NULL,
 	name      TEXT NOT NULL,
 	address   TEXT,
 	is_active INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS products (
 	id               INTEGER PRIMARY KEY AUTOINCREMENT,
-	sku              TEXT NOT NULL UNIQUE,
+	sku              TEXT NOT NULL,
 	name             TEXT NOT NULL,
 	category         TEXT,
 	unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
@@ -113,6 +113,10 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err := ensureTenantFoundation(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := migrateTenantScopedCatalogKeys(db); err != nil {
 		db.Close()
 		return nil, err
 	}
