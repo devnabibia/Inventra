@@ -76,9 +76,11 @@
       localStorage.setItem('touchin_token', token);
       localStorage.setItem('touchin_user', JSON.stringify(user));
       view = 'overview';
+      posCart = []; posShift = null; lastReceipt = null;
       notice = `Switched to ${result.business_name}.`;
       await loadMemberships();
       await refreshData();
+      await loadCurrentShift();
     } catch (err) { error = err.message; await loadMemberships(); }
     finally { busy = false; }
   }
@@ -144,6 +146,7 @@
       if (!stockForm.branch_id && branches.length) stockForm.branch_id = String(branches[0].id);
       if (!stockForm.product_id && products.length) stockForm.product_id = String(products[0].id);
       if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
+      if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
       if (!saleForm.product_id && products.length) saleForm.product_id = String(products[0].id);
     } catch (err) {
       error = err.message;
