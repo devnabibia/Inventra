@@ -47,7 +47,8 @@ jobs:
             migrations/001_inventra_postgres.sql \
             migrations/002_tenant_integrity_and_rls.sql \
             migrations/003_stock_upsert_compatibility.sql \
-            migrations/004_default_tenant_seed.sql
+            migrations/004_default_tenant_seed.sql \
+            migrations/005_audit_events.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
@@ -67,11 +68,11 @@ jobs:
             WHERE n.nspname = 'public'
               AND c.relname IN (
                 'tenants','users','memberships','sessions','branches',
-                'products','stock','stock_movements','sales','sale_items'
+                'products','stock','stock_movements','sales','sale_items','audit_events'
               )
               AND c.relrowsecurity;
-            IF secured_tables <> 10 THEN
-              RAISE EXCEPTION 'Expected RLS on 10 tables, found %', secured_tables;
+            IF secured_tables <> 11 THEN
+              RAISE EXCEPTION 'Expected RLS on 11 tables, found %', secured_tables;
             END IF;
 
             SELECT count(*) INTO required_constraints
