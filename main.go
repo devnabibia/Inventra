@@ -128,6 +128,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /auth/login", wrap(s.login))
 	mux.HandleFunc("GET /auth/me", wrap(s.me))
 	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
+	mux.HandleFunc("GET /audit", s.requireRoles(wrap(s.listAuditEvents), "owner", "manager"))
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -167,7 +168,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /reports/low-stock", wrap(s.lowStock))
 	mux.HandleFunc("GET /reports/inventory-valuation", wrap(s.inventoryValuation))
 
-	return securityHeaders(recoverMW(logMW(s.corsMW(s.authMW(mux)))))
+	return securityHeaders(recoverMW(logMW(s.corsMW(s.authMW(s.auditMW(mux))))))
 }
 
 // ---------------------------------------------------------------- middleware
