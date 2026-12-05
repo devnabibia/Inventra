@@ -132,11 +132,34 @@ Inventory endpoints accept the bearer token returned by registration or login. T
 
 When `DATABASE_URL` is set, Inventra connects to PostgreSQL and expects the committed SQL migrations in `migrations/` to have been applied first. Without it, Inventra uses SQLite and runs the additive local schema migration automatically. Existing SQLite data is not automatically copied to PostgreSQL; migrate it with a reviewed export/import before switching a live installation. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins.
 
-**Known limitation:** branch codes and product SKUs still use legacy global uniqueness constraints. Different businesses cannot yet reuse the same code or SKU. A safe SQLite table-rebuild migration is required before those constraints can become tenant-scoped.
+**Catalog uniqueness:** PostgreSQL enforces branch-code and product-SKU uniqueness per tenant. Existing SQLite installations are upgraded with a data-preserving table rebuild; IDs and catalog records are retained.
 
-**Payment integration status:** POS currently records M-Pesa and card payments manually. Safaricom Daraja STK Push and a card payment gateway are not connected, and no live payment is claimed. Offline POS synchronisation and multi-currency support are also not implemented.
+**Payments:** POS supports Safaricom Daraja STK Push and Stripe Checkout through server-side integrations. M-Pesa callbacks and Stripe-signed webhooks are verified before a provider payment intent can be attached to a sale. These integrations remain disabled until the required provider credentials and public callback/webhook URLs are configured in the backend environment. Never add provider secrets to the frontend.
+
+**Offline POS:** the dashboard caches its application shell and stores checkout submissions in IndexedDB when the network is unavailable. Reconnect sync uses tenant-scoped idempotency keys so retries do not create duplicate sales. Offline orders remain explicitly pending until the API accepts them; they can still be rejected if stock has changed or the cashier shift is no longer open. An offline device cannot confirm a remote payment, so complete M-Pesa/card payments online before syncing a sale.
+
+Multi-currency support is not implemented.
 
 The legacy API key remains available for the original default tenant during migration. Keep `DATABASE_URL` server-side only; never place a database password or privileged connection string in the Svelte frontend. Treat it as a powerful administrator credential; do not distribute it to normal business users. Use HTTPS outside local development and never expose an instance with an empty API key.
+
+
+
+### Optional payment provider configuration
+
+Set these values in Render's environment settings. Do not paste credentials into GitHub, the frontend, or chat.
+
+| Variable | Purpose |
+|---|---|
+| `MPESA_ENV` | `sandbox` (default) or `production` |
+| `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET` | Safaricom Daraja app credentials |
+| `MPESA_SHORTCODE`, `MPESA_PASSKEY` | Paybill/till shortcode and STK passkey |
+| `MPESA_CALLBACK_BASE_URL` | Public HTTPS backend origin, e.g. `https://inventra-api-ik25.onrender.com` |
+| `MPESA_CALLBACK_TOKEN` | Long random secret path segment for the Daraja callback |
+| `STRIPE_SECRET_KEY` | Stripe secret API key |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret for the `checkout.session.completed` webhook |
+| `STRIPE_SUCCESS_URL`, `STRIPE_CANCEL_URL` | HTTPS URLs in the dashboard for checkout return/cancel |
+
+Register the Daraja callback as `{MPESA_CALLBACK_BASE_URL}/payments/mpesa/callback/{MPESA_CALLBACK_TOKEN}`. Register the Stripe webhook at `{API_BASE}/payments/stripe/webhook` for `checkout.session.completed`. Provider payments are only usable for POS sales after their server-side callback/webhook confirms payment and the cashier checks the payment status.
 
 ## Quality checks
 
