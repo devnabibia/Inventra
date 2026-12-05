@@ -242,3 +242,50 @@ func TestProductionRejectsLegacyAPIKeyOwnerBypass(t *testing.T) {
 		t.Fatalf("production bearer session was rejected: status=%d body=%s", allowed.Code, allowed.Body.String())
 	}
 }
+
+
+func TestAuditEventsAreTenantScopedAndManagerRestricted(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "audit.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+
+	register := func(email, business string) (string, authIdentity) {
+		t.Helper()
+		resp := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+			"business_name": business, "full_name": business + " Owner",
+			"email": email, "password": "long-test-password-123",
+		}, "")
+		if resp.Code != http.StatusCreated { t.Fatalf("register: %d %s", resp.Code, resp.Body.String()) }
+		var account struct { Token string `json:"token"`; User authIdentity `json:"user"` }
+		if err := json.Unmarshal(resp.Body.Bytes(), &account); err != nil { t.Fatal(err) }
+		return account.Token, account.User
+	}
+
+	tokenA, userA := register("audit-a@example.test", "Audit A")
+	tokenB, _ := register("audit-b@example.test", "Audit B")
+	created := authRequest(t, handler, "POST", "/branches", map[string]string{
+		"code": "AUDIT-A", "name": "Audit Branch",
+	}, tokenA)
+	if created.Code != http.StatusCreated { t.Fatalf("create branch: %d %s", created.Code, created.Body.String()) }
+
+	events := authRequest(t, handler, "GET", "/audit", nil, tokenA)
+	if events.Code != http.StatusOK { t.Fatalf("list audit: %d %s", events.Code, events.Body.String()) }
+	var rows []auditEvent
+	if err := json.Unmarshal(events.Body.Bytes(), &rows); err != nil { t.Fatal(err) }
+	if len(rows) != 1 { t.Fatalf("expected one audit event, got %+v", rows) }
+	if rows[0].ActorID == nil || *rows[0].ActorID != userA.UserID ||
+		rows[0].Method != "POST" || rows[0].Status != http.StatusCreated {
+		t.Fatalf("unexpected audit event: %+v", rows[0])
+	}
+
+	otherTenant := authRequest(t, handler, "GET", "/audit", nil, tokenB)
+	if otherTenant.Code != http.StatusOK { t.Fatalf("other tenant audit: %d %s", otherTenant.Code, otherTenant.Body.String()) }
+	var otherRows []auditEvent
+	if err := json.Unmarshal(otherTenant.Body.Bytes(), &otherRows); err != nil { t.Fatal(err) }
+	if len(otherRows) != 0 { t.Fatalf("audit events leaked across tenants: %+v", otherRows) }
+
+	if _, err := db.Exec("UPDATE memberships SET role='staff' WHERE user_id=?", userA.UserID); err != nil { t.Fatal(err) }
+	denied := authRequest(t, handler, "GET", "/audit", nil, tokenA)
+	if denied.Code != http.StatusForbidden { t.Fatalf("staff audit access status=%d body=%s", denied.Code, denied.Body.String()) }
+}
