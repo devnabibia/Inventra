@@ -96,12 +96,11 @@ type dbtx interface {
 
 type scanner interface{ Scan(dest ...any) error }
 
-func withTx(db *sql.DB, fn func(tx *sql.Tx) error) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
+func withTx(db *database, fn func(tx dbtx) error) error {
+	tx, err := db.DB.Begin()
+	if err != nil { return err }
+	wrapped := &databaseTx{Tx: tx, dialect: db.dialect}
+	if err := fn(wrapped); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
