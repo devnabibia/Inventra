@@ -51,10 +51,17 @@ func (s *Server) financialSummary(w http.ResponseWriter,r *http.Request)error{
 	if e:=s.db.QueryRow(`SELECT COALESCE(SUM(si.quantity*si.unit_cost_cents),0) FROM sale_items si JOIN sales s ON s.id=si.sale_id AND s.tenant_id=si.tenant_id`+costWhere.sql(),costWhere.args...).Scan(&cost);e!=nil{return e}
 	expenseWhere:=where{};expenseWhere.add("tenant_id=? AND voided_at IS NULL AND spent_at>=? AND spent_at<?",tenant,lo,hi);expenseWhere.optID("branch_id",branch)
 	if e:=s.db.QueryRow(`SELECT COALESCE(SUM(amount_cents),0),COUNT(*) FROM expenses`+expenseWhere.sql(),expenseWhere.args...).Scan(&expenses,&expenseCount);e!=nil{return e}
+	returnWhere:=where{};returnWhere.add("tenant_id=? AND created_at>=? AND created_at<?",tenant,lo,hi);returnWhere.optID("branch_id",branch)
+	var refunds int64
+	if e:=s.db.QueryRow(`SELECT COALESCE(SUM(refund_cents),0) FROM sale_returns`+returnWhere.sql(),returnWhere.args...).Scan(&refunds);e!=nil{return e}
+	returnedCostWhere:=where{};returnedCostWhere.add("sr.tenant_id=? AND sr.restock=1 AND sr.created_at>=? AND sr.created_at<?",tenant,lo,hi);returnedCostWhere.optID("sr.branch_id",branch)
+	var returnedCost int64
+	if e:=s.db.QueryRow(`SELECT COALESCE(SUM(ri.quantity*ri.unit_cost_cents),0) FROM sale_return_items ri JOIN sale_returns sr ON sr.id=ri.return_id AND sr.tenant_id=ri.tenant_id`+returnedCostWhere.sql(),returnedCostWhere.args...).Scan(&returnedCost);e!=nil{return e}
+	revenue-=refunds;cost-=returnedCost
 	gross:=revenue-cost
 	return writeJSON(w,200,map[string]any{
 		"date_from":lo,"date_to":hi,"orders":orders,"revenue":money(revenue),
-		"cost_of_goods":money(cost),"gross_profit":money(gross),"expenses":money(expenses),
+		"cost_of_goods":money(cost),"gross_profit":money(gross),"refunds":money(refunds),"expenses":money(expenses),
 		"net_profit":money(gross-expenses),"expense_count":expenseCount,
 	})
 }
