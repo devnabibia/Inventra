@@ -10,6 +10,7 @@ import (
 )
 
 type SaleItem struct {
+	ID int64 `json:"id"`
 	ProductID int64   `json:"product_id"`
 	Quantity  int64   `json:"quantity"`
 	UnitPrice float64 `json:"unit_price"` // price snapshot at time of sale
@@ -64,10 +65,10 @@ func loadItems(q dbtx, tenantID int64, sales []*Sale) error {
 	rows, err := queryAll(q, func(r *sql.Rows) (row, error) {
 		var x row
 		var price, cost int64
-		err := r.Scan(&x.saleID, &x.item.ProductID, &x.item.Quantity, &price, &cost)
+		err := r.Scan(&x.item.ID, &x.saleID, &x.item.ProductID, &x.item.Quantity, &price, &cost)
 		x.item.UnitPrice, x.item.UnitCost = money(price), money(cost)
 		return x, err
-	}, `SELECT sale_id, product_id, quantity, unit_price_cents, unit_cost_cents
+	}, `SELECT id, sale_id, product_id, quantity, unit_price_cents, unit_cost_cents
 		FROM sale_items WHERE tenant_id = ? AND sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, append([]any{tenantID}, args...)...)
 	if err != nil {
 		return err
