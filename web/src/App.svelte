@@ -18,6 +18,9 @@
   let products = [];
   let suppliers = [];
   let purchaseOrders = [];
+  let stocktakes = [];
+  let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
+  let stocktakeCounts = [];
   let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
   let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
   let stock = [];
@@ -50,6 +53,7 @@
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
     { id: 'purchasing', label: 'Purchasing', icon: '▤' },
+    { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'reports', label: 'Reports', icon: '▥' },
@@ -289,6 +293,54 @@
     finally { busy = false; }
   }
 
+  function prepareStocktakeCounts() {
+    const branchId = Number(stocktakeForm.branch_id);
+    stocktakeCounts = products.map(product => {
+      const balance = stock.find(row => Number(row.branch_id) === branchId && Number(row.product_id) === Number(product.id));
+      return { product_id: product.id, name: product.name, sku: product.sku, expected: Number(balance?.quantity || 0), counted_quantity: Number(balance?.quantity || 0) };
+    });
+  }
+
+  async function loadStocktakes() {
+    try {
+      stocktakes = await api('/stocktakes?limit=100') || [];
+      if (!stocktakeForm.branch_id && branches.length) stocktakeForm.branch_id = String(branches[0].id);
+      prepareStocktakeCounts();
+    } catch (err) { error = err.message; }
+  }
+
+  async function createStocktake(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/stocktakes', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(stocktakeForm.branch_id), notes: stocktakeForm.notes,
+        items: stocktakeCounts.map(line => ({ product_id: Number(line.product_id), counted_quantity: Number(line.counted_quantity) }))
+      }) });
+      notice = `Stocktake ${result.count_number} saved as a draft. Review it, then apply the count to update inventory.`;
+      await loadStocktakes();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function applyStocktake(id) {
+    if (!confirm('Apply this physical count? Inventory quantities will be adjusted and the stock ledger updated.')) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api(`/stocktakes/${id}/apply`, { method: 'POST' });
+      notice = `Stocktake ${result.count_number} applied. Inventory has been reconciled.`;
+      await loadStocktakes(); await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function cancelStocktake(id) {
+    if (!confirm('Cancel this draft stocktake?')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/stocktakes/${id}/cancel`, { method: 'POST' }); notice = 'Stocktake cancelled.'; await loadStocktakes(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function createSale(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
@@ -454,7 +506,7 @@
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
-          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
         {/each}
       </nav>
       <div class="sidebar-bottom">
@@ -563,6 +615,28 @@
                 {#each purchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => receivePurchaseOrder(order)}>Receive outstanding</button>{:else}—{/if}</div></td></tr>{/each}
               </tbody></table></div>
             {:else}<div class="empty-state small"><strong>No purchase orders yet</strong><p>Create a draft order to begin tracking supplier deliveries.</p></div>{/if}
+          </section>
+        {:else if view === 'stocktakes'}
+          <div class="page-heading"><div><span class="eyebrow">INVENTORY ACCURACY</span><h1>Physical stocktake</h1><p>Count what is physically on your shelves and reconcile the ledger with a traceable adjustment.</p></div><button class="btn secondary" onclick={loadStocktakes}>↻ Refresh stocktakes</button></div>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Start a stocktake</h3><p>Counts are prefilled from the current system balance. Edit the counted quantities after physically checking stock.</p></div></div>
+            <form class="form-stack compact" onsubmit={createStocktake}>
+              <div class="field-row"><label>Branch<select bind:value={stocktakeForm.branch_id} required onchange={prepareStocktakeCounts}><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Notes<input bind:value={stocktakeForm.notes} placeholder="Monthly count, audit, etc." /></label></div>
+              {#if stocktakeCounts.length}
+                <div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th class="right">System quantity</th><th class="right">Physical count</th></tr></thead><tbody>
+                  {#each stocktakeCounts as line, i}<tr><td class="strong">{line.name}</td><td><code>{line.sku}</code></td><td class="right">{line.expected}</td><td class="right"><input aria-label={`Physical count for ${line.name}`} type="number" min="0" max="10000000" step="1" bind:value={stocktakeCounts[i].counted_quantity} /></td></tr>{/each}
+                </tbody></table></div>
+              {:else}<div class="empty-state small"><strong>No products to count</strong><p>Add products before starting a stocktake.</p></div>{/if}
+              <button class="btn primary" disabled={busy || !stocktakeForm.branch_id || !stocktakeCounts.length}>Save stocktake draft →</button>
+            </form>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Stocktake history</h3><p>{stocktakes.length} counts recorded. Applying a draft reconciles quantities and records the variance in the stock ledger.</p></div></div>
+            {#if stocktakes.length}
+              <div class="table-wrap"><table><thead><tr><th>Count</th><th>Branch</th><th>Products</th><th>Variance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                {#each stocktakes as count}<tr><td class="strong">{count.count_number}<small class="sub-cell">{dateLabel(count.created_at)}</small></td><td>{count.branch_name}</td><td>{count.items.length}</td><td>{count.items.filter(item => item.variance !== 0).length} differences</td><td><span class="status-pill">{count.status}</span></td><td><div class="table-actions">{#if count.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => applyStocktake(count.id)}>Apply count</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelStocktake(count.id)}>Cancel</button>{:else}—{/if}</div></td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
           </section>
         {:else if view === 'pos'}
           <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">${posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
