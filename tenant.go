@@ -7,8 +7,10 @@ import (
 
 // ensureTenantFoundation is an additive, idempotent migration. Existing rows
 // are assigned to the legacy default business so an upgrade preserves data.
-// The legacy handlers do not yet enforce tenant scoping; do not expose this
-// API as a multi-tenant service until every query and mutation is scoped.
+// Inventory handlers scope reads and writes by the authenticated tenant ID.
+// Branch codes and product SKUs retain legacy global UNIQUE constraints; a
+// separate table-rebuild migration is required before they can be unique per
+// tenant without risking existing database contents.
 func ensureTenantFoundation(db *sql.DB) error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS tenants (
