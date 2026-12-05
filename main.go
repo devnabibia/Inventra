@@ -106,7 +106,7 @@ func openDB(path string) (*sql.DB, error) {
 }
 
 type Server struct {
-	db     *sql.DB
+	db     *database
 	apiKey string
 	corsOrigins []string
 	authMu sync.Mutex
@@ -114,6 +114,10 @@ type Server struct {
 }
 
 func newServer(db *sql.DB, apiKey string) *Server {
+	return newServerWithDB(&database{DB: db, dialect: "sqlite"}, apiKey)
+}
+
+func newServerWithDB(db *database, apiKey string) *Server {
 	return &Server{db: db, apiKey: apiKey, authAttempts: make(map[string]authAttemptWindow)}
 }
 
@@ -320,7 +324,7 @@ func main() {
 	if err := validateRuntimeConfig(os.Getenv("APP_ENV"), apiKey); err != nil {
 		log.Fatal(err)
 	}
-	db, err := openDB(getenv("DB_PATH", "inventory.db"))
+	db, err := openRuntimeDB(getenv("DB_PATH", "inventory.db"))
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
@@ -328,7 +332,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              getenv("ADDR", ":8080"),
-		Handler:           func() http.Handler { server := newServer(db, apiKey); server.corsOrigins = splitCSV(os.Getenv("CORS_ORIGINS")); return server.routes() }(),
+		Handler:           func() http.Handler { server := newServerWithDB(db, apiKey); server.corsOrigins = splitCSV(os.Getenv("CORS_ORIGINS")); return server.routes() }(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
