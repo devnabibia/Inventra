@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: touchin-api
+    runtime: docker
+    plan: starter
+    region: singapore
+    branch: build/production-hardening
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: false
+    disk:
+      name: touchin-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: API_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
