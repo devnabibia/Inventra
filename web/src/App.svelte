@@ -45,6 +45,8 @@
   let branchForm = { code: '', name: '', address: '' };
   let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
+  let adjustStockForm = { branch_id: '', product_id: '', quantity_change: -1, note: '' };
+  let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, note: '' };
   let saleForm = { branch_id: '', product_id: '', quantity: 1, customer: '' };
   let posBranchId = '';
   let posCustomer = '';
@@ -429,6 +431,34 @@
     catch (err) { error = err.message; }
   }
 
+  async function adjustStock(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/stock/adjust', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(adjustStockForm.branch_id), product_id: Number(adjustStockForm.product_id),
+        quantity_change: Number(adjustStockForm.quantity_change), note: adjustStockForm.note
+      }) });
+      notice = 'Stock adjustment recorded in the movement ledger.';
+      adjustStockForm = { ...adjustStockForm, quantity_change: -1, note: '' };
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function transferStock(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/stock/transfer', { method: 'POST', body: JSON.stringify({
+        from_branch_id: Number(transferForm.from_branch_id), to_branch_id: Number(transferForm.to_branch_id),
+        product_id: Number(transferForm.product_id), quantity: Number(transferForm.quantity), note: transferForm.note
+      }) });
+      notice = 'Stock transferred. Both branch ledgers have been updated.';
+      transferForm = { ...transferForm, quantity: 1, note: '' };
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function createSale(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
@@ -683,6 +713,8 @@
           <div class="page-heading"><div><span class="eyebrow">INVENTORY OPERATIONS</span><h1>Stock control</h1><p>Review quantities and record incoming stock.</p></div><button class="btn secondary" onclick={() => downloadCSV('stock')}>Export stock CSV ↓</button></div>
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Receive stock</h3><p>Incoming quantities are added to the stock ledger</p></div></div><form class="form-stack compact" onsubmit={receiveStock}><label>Branch<select bind:value={stockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={stockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity received<input type="number" min="1" step="1" bind:value={stockForm.quantity} required /></label><label>Note<input bind:value={stockForm.note} placeholder="Supplier delivery, purchase order…" /></label><button class="btn primary" disabled={busy || !branches.length || !products.length}>Record receipt <span>→</span></button></form></article>
+            <article class="panel"><div class="panel-heading"><div><h3>Adjust stock</h3><p>Record damaged, missing or corrected quantities with a reason.</p></div></div><form class="form-stack compact" onsubmit={adjustStock}><label>Branch<select bind:value={adjustStockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={adjustStockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity change<input type="number" step="1" bind:value={adjustStockForm.quantity_change} required /></label><label>Reason<input bind:value={adjustStockForm.note} required placeholder="Damaged, missing, correction…" /></label><button class="btn secondary" disabled={busy || !branches.length || !products.length}>Record adjustment</button></form></article>
+            <article class="panel"><div class="panel-heading"><div><h3>Transfer between branches</h3><p>Move stock while preserving both branch movement histories.</p></div></div><form class="form-stack compact" onsubmit={transferStock}><label>From branch<select bind:value={transferForm.from_branch_id} required><option value="">Choose source</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>To branch<select bind:value={transferForm.to_branch_id} required><option value="">Choose destination</option>{#each branches as branch}<option value={branch.id} disabled={String(branch.id) === String(transferForm.from_branch_id)}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={transferForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity<input type="number" min="1" step="1" bind:value={transferForm.quantity} required /></label><label>Note (optional)<input bind:value={transferForm.note} placeholder="Transfer reference" /></label><button class="btn secondary" disabled={busy || !branches.length || !products.length || !transferForm.from_branch_id || !transferForm.to_branch_id || transferForm.from_branch_id === transferForm.to_branch_id}>Transfer stock</button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
           </section>
         {:else if view === 'purchasing'}
