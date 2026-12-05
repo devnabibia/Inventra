@@ -50,7 +50,8 @@ jobs:
             migrations/004_default_tenant_seed.sql \
             migrations/005_audit_events.sql \
             migrations/006_session_tenant_binding.sql \
-            migrations/007_legacy_session_tenant_default.sql
+            migrations/007_legacy_session_tenant_default.sql \
+            migrations/008_pos_payments_and_shifts.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
@@ -74,8 +75,8 @@ jobs:
                 'products','stock','stock_movements','sales','sale_items','audit_events'
               )
               AND c.relrowsecurity;
-            IF secured_tables <> 11 THEN
-              RAISE EXCEPTION 'Expected RLS on 11 tables, found %', secured_tables;
+            IF secured_tables <> 13 THEN
+              RAISE EXCEPTION 'Expected RLS on 13 tables, found %', secured_tables,
             END IF;
 
             SELECT count(*) INTO required_constraints
