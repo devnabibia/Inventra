@@ -8,9 +8,14 @@ Inventra is a Go-based, multi-branch inventory and sales platform for small and 
 
 - Branch and product management
 - Product search, categories, pagination and soft deletion
-- Stock receiving, adjustments and inter-branch transfers
-- Stock movement ledger for traceability
-- Sales creation, history and voiding
+- Stock receiving, manager-controlled adjustments and inter-branch transfers
+- Stock movement ledger for traceability and physical stocktakes with variance reconciliation
+- Supplier directory, purchase orders, partial goods receiving and automatic stock updates
+- POS checkout with cashier shifts, split tender, payment references and printable receipts
+- Customer profiles linked to sales, purchase history and lifetime spending totals
+- Partial sales returns, recorded refunds and optional stock restoration
+- Expense ledger, gross/net profit summary and voided-expense controls
+- CSV exports for sales, stock and expenses
 - Oversell protection with transactional stock deductions
 - Sales summaries, top products, branch performance, low-stock alerts and inventory valuation
 - Svelte 5 dashboard
@@ -110,9 +115,12 @@ For legacy default-tenant requests, send the key as `X-API-Key`. For business ac
 | Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` |
 | Branches | `POST/GET /branches`, `GET/PATCH /branches/{id}` |
 | Products | `POST/GET /products`, `GET/PATCH/DELETE /products/{id}` |
-| Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements` |
-| Sales | `POST/GET /sales`, `GET /sales/{id}`, `POST /sales/{id}/void` |
-| Reports | `/reports/sales-summary`, `/reports/top-products`, `/reports/branch-performance`, `/reports/low-stock`, `/reports/inventory-valuation` |
+| Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements`, `/stocktakes` |
+| Purchasing | `/suppliers`, `/purchase-orders`, submit, receive and cancel actions |
+| Customers | `/customers`, `/customers/{id}/sales` |
+| Sales / POS | `POST/GET /sales`, `GET /sales/{id}`, `POST /sales/{id}/void`, `POST/GET /sales/{id}/returns`, POS shift routes |
+| Finance | `/expenses`, `/reports/financial-summary` |
+| Reports / exports | Existing sales, product, branch and stock reports; `/exports/sales.csv`, `/exports/stock.csv`, `/exports/expenses.csv` |
 
 List endpoints support `limit` and `offset`. Date filters accept RFC 3339 timestamps or `YYYY-MM-DD`; a date-only `date_to` includes the full day. JSON errors use the shape `{"error":"..."}`.
 
@@ -120,11 +128,13 @@ List endpoints support `limit` and `offset`. Date filters accept RFC 3339 timest
 
 Registration creates a business tenant, an owner membership and a bearer session in one database transaction. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; session tokens are random values and only their SHA-256 hashes are stored in the selected database. Sessions expire after 30 days.
 
-Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. Owner and manager memberships can manage branches and products. Staff memberships can perform stock operations and sales actions; read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
+Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. Owner and manager memberships can manage branches and products. Staff memberships can receive stock and process sales; owners and managers control supplier purchasing, stock adjustments and transfers, stocktake application, customer administration, expenses and returns. Read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
 
 When `DATABASE_URL` is set, Inventra connects to PostgreSQL and expects the committed SQL migrations in `migrations/` to have been applied first. Without it, Inventra uses SQLite and runs the additive local schema migration automatically. Existing SQLite data is not automatically copied to PostgreSQL; migrate it with a reviewed export/import before switching a live installation. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins.
 
 **Known limitation:** branch codes and product SKUs still use legacy global uniqueness constraints. Different businesses cannot yet reuse the same code or SKU. A safe SQLite table-rebuild migration is required before those constraints can become tenant-scoped.
+
+**Payment integration status:** POS currently records M-Pesa and card payments manually. Safaricom Daraja STK Push and a card payment gateway are not connected, and no live payment is claimed. Offline POS synchronisation and multi-currency support are also not implemented.
 
 The legacy API key remains available for the original default tenant during migration. Keep `DATABASE_URL` server-side only; never place a database password or privileged connection string in the Svelte frontend. Treat it as a powerful administrator credential; do not distribute it to normal business users. Use HTTPS outside local development and never expose an instance with an empty API key.
 
