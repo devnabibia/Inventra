@@ -120,6 +120,30 @@ func ensureTenantFoundation(db *sql.DB) error {
 			spent_at TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_expenses_tenant_date ON expenses(tenant_id,spent_at)`,
+		`CREATE TABLE IF NOT EXISTS sale_returns (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+			branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+			return_number TEXT NOT NULL, reason TEXT NOT NULL,
+			refund_method TEXT NOT NULL CHECK(refund_method IN ('cash','mpesa','card')),
+			refund_cents INTEGER NOT NULL CHECK(refund_cents >= 0),
+			restock INTEGER NOT NULL DEFAULT 1 CHECK(restock IN (0,1)),
+			created_at TEXT NOT NULL, UNIQUE(tenant_id,return_number)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_sale_returns_tenant_sale ON sale_returns(tenant_id,sale_id)`,
+		`CREATE TABLE IF NOT EXISTS sale_return_items (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			return_id INTEGER NOT NULL REFERENCES sale_returns(id) ON DELETE CASCADE,
+			sale_item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE RESTRICT,
+			product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+			quantity INTEGER NOT NULL CHECK(quantity > 0),
+			unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents >= 0),
+			unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents >= 0)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(tenant_id,return_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sale_return_items_sale_item ON sale_return_items(tenant_id,sale_item_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_stocktake_items_stocktake ON stocktake_items(tenant_id,stocktake_id)`,
 	}
 	for _, statement := range statements {
