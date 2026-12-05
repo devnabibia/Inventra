@@ -309,7 +309,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) error {
 		set.add("reorder_level", *in.ReorderLevel)
 	}
 	if in.IsActive != nil {
-		set.add("is_active", *in.IsActive)
+		set.add("is_active", boolInt(*in.IsActive))
 	}
 	if err := set.apply(s.db, "products", id, tenantIDFromRequest(r)); err != nil {
 		return err
