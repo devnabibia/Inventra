@@ -203,7 +203,8 @@
       if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
       if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
       if (!saleForm.product_id && products.length) saleForm.product_id = String(products[0].id);
-      await saveSnapshot(user?.tenant_id, { branches, products, stock, sales, summary, lowStock, topProducts, customers });
+      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+      await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, branches, products, stock, sales, summary, lowStock, topProducts, customers });
     } catch (err) {
       if (/session|token|unauthorized/i.test(err.message)) {
         error = err.message; logout(false);
@@ -527,8 +528,15 @@
   }
 
   async function loadCurrentShift() {
-    try { const result = await api('/pos/shifts/current'); posShift = result?.shift || null; }
-    catch (err) { posShift = null; }
+    try {
+      const result = await api('/pos/shifts/current');
+      posShift = result?.shift || null;
+      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+      await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, posShift });
+    } catch (err) {
+      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+      posShift = cachedSnapshot?.posShift || null;
+    }
   }
 
   async function startCashierShift(event) {
