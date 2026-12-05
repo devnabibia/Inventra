@@ -159,10 +159,10 @@ func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request) error {
 	}
 	var mid int64
 	err := withTx(s.db, func(tx *sql.Tx) (err error) {
-		if _, err = activeBranch(tx, in.BranchID); err != nil {
+		if _, err = activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
-		if _, err = getProduct(tx, in.ProductID); err != nil {
+		if _, err = getProduct(tx, in.ProductID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
 		mid, err = changeStock(tx, tenantIDFromRequest(r), in.BranchID, in.ProductID, in.QuantityChange, "adjust", "", &in.Note)
@@ -171,7 +171,7 @@ func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ms, err := movementsByID(s.db, mid)
+	ms, err := movementsByID(s.db, tenantIDFromRequest(r), mid)
 	if err != nil {
 		return err
 	}
@@ -198,13 +198,13 @@ func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 	ref := fmt.Sprintf("TRF-%d", time.Now().UnixNano())
 	var outID, inID int64
 	err := withTx(s.db, func(tx *sql.Tx) (err error) {
-		if _, err = activeBranch(tx, in.FromBranchID); err != nil {
+		if _, err = activeBranch(tx, in.FromBranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
-		if _, err = activeBranch(tx, in.ToBranchID); err != nil {
+		if _, err = activeBranch(tx, in.ToBranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
-		if _, err = activeProduct(tx, in.ProductID); err != nil {
+		if _, err = activeProduct(tx, in.ProductID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
 		if outID, err = changeStock(tx, tenantIDFromRequest(r), in.FromBranchID, in.ProductID, -in.Quantity, "transfer_out", ref, in.Note); err != nil {
