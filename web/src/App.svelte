@@ -33,7 +33,7 @@
   let posCustomer = '';
   let posBarcode = '';
   let posCart = [];
-  let posPayments = [{ method: 'cash', amount: '' }];
+  let posPayments = [{ method: 'cash', amount: '', reference: '' }];
   let posShift = null;
   let shiftFloat = '0';
   let shiftClosing = '';
@@ -289,7 +289,7 @@
   }
 
   function addPaymentLine() {
-    posPayments = [...posPayments, { method: 'mpesa', amount: '' }];
+    posPayments = [...posPayments, { method: 'mpesa', amount: '', reference: '' }];
   }
 
   function removePaymentLine(index) {
@@ -301,7 +301,7 @@
     event.preventDefault();
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
     if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
-    const payments = posPayments.map(line => ({ method: line.method, amount: Number(line.amount) }));
+    const payments = posPayments.map(line => ({ method: line.method, amount: Number(line.amount), reference: line.reference?.trim() || null }));
     if (payments.length === 1 && (!payments[0].amount || payments[0].amount <= 0)) payments[0].amount = Number(posTotal.toFixed(2));
     if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
       error = 'Payment amounts must add up to the order total.'; return;
@@ -316,7 +316,7 @@
         payments
       }) });
       lastReceipt = { ...sale, receiptLines };
-      posCart = []; posCustomer = ''; posPayments = [{ method: 'cash', amount: '' }];
+      posCart = []; posCustomer = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }];
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
@@ -493,7 +493,7 @@
               <form class="payment-form" onsubmit={checkoutPOS}>
                 <div class="payment-heading"><strong>Payment</strong><button type="button" class="text-button" onclick={addPaymentLine} disabled={!posShift}>＋ Split payment</button></div>
                 {#each posPayments as payment, i}
-                  <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
+                  <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><input aria-label="Payment reference" bind:value={payment.reference} placeholder="Reference (optional)" /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
                 {/each}
                 <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
                 <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
