@@ -108,6 +108,7 @@ func openDB(path string) (*sql.DB, error) {
 type Server struct {
 	db     *database
 	apiKey string
+	production bool
 	corsOrigins []string
 	authMu sync.Mutex
 	authAttempts map[string]authAttemptWindow
@@ -235,6 +236,13 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 			return
 		}
 
+		// Production must use per-user bearer sessions. The legacy API key maps
+		// every caller to the default tenant as an owner, so it is development-only.
+		if s.production {
+			_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "a valid bearer session is required"})
+			return
+		}
+
 		if s.apiKey != "" {
 			got := []byte(r.Header.Get("X-API-Key"))
 			if subtle.ConstantTimeCompare(got, []byte(s.apiKey)) != 1 {
@@ -335,7 +343,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              getenv("ADDR", ":8080"),
-		Handler:           func() http.Handler { server := newServerWithDB(db, apiKey); server.corsOrigins = splitCSV(os.Getenv("CORS_ORIGINS")); return server.routes() }(),
+		Handler:           func() http.Handler { server := newServerWithDB(db, apiKey); server.production = strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production"); server.corsOrigins = splitCSV(os.Getenv("CORS_ORIGINS")); return server.routes() }(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
