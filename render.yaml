@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: touchin-api
+    name: inventra-api
     runtime: docker
     plan: starter
     region: singapore
@@ -10,6 +10,7 @@ services:
     healthCheckPath: /health
     autoDeploy: false
     disk:
+      # Keep the original disk name for a safe in-place rename if ever provisioned.
       name: touchin-data
       mountPath: /data
       sizeGB: 1
