@@ -59,13 +59,9 @@ func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref 
 			return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
 		}
 	}
-	res, err := q.Exec(`INSERT INTO stock_movements(branch_id, product_id, type, quantity_change, reference, note, created_at, tenant_id)
+	return insertID(q, databaseDialect(q), `INSERT INTO stock_movements(branch_id, product_id, type, quantity_change, reference, note, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		branchID, productID, mtype, delta, nz(ref), note, ts(time.Now()), tenantID)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
 }
 
 func movementsByID(q dbtx, tenantID int64, ids ...int64) ([]Movement, error) {
@@ -121,7 +117,7 @@ func (s *Server) receiveStock(w http.ResponseWriter, r *http.Request) error {
 		return errf(http.StatusUnprocessableEntity, "quantity must be > 0")
 	}
 	var mid int64
-	err := withTx(s.db, func(tx *sql.Tx) (err error) {
+	err := withTx(s.db, func(tx dbtx) (err error) {
 		if _, err = activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
@@ -158,7 +154,7 @@ func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request) error {
 		return errf(http.StatusUnprocessableEntity, "note (reason) is required")
 	}
 	var mid int64
-	err := withTx(s.db, func(tx *sql.Tx) (err error) {
+	err := withTx(s.db, func(tx dbtx) (err error) {
 		if _, err = activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
@@ -197,7 +193,7 @@ func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 	}
 	ref := fmt.Sprintf("TRF-%d", time.Now().UnixNano())
 	var outID, inID int64
-	err := withTx(s.db, func(tx *sql.Tx) (err error) {
+	err := withTx(s.db, func(tx dbtx) (err error) {
 		if _, err = activeBranch(tx, in.FromBranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
