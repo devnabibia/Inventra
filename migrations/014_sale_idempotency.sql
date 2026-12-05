@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS sale_idempotency (
   idempotency_key TEXT NOT NULL,
   sale_id BIGINT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL,
-  UNIQUE (tenant_id, idempotency_key),
+  UNIQUE (tenant_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS idx_sale_idempotency_sale ON sale_idempotency(tenant_id, sale_id);
 ALTER TABLE sale_idempotency ENABLE ROW LEVEL SECURITY;
