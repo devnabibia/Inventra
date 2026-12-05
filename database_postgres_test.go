@@ -1,0 +1,85 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestPostgresAPI(t *testing.T) {
+	dsn := os.Getenv("INVENTRA_TEST_POSTGRES_URL")
+	if dsn == "" { t.Skip("INVENTRA_TEST_POSTGRES_URL is not set") }
+	raw, err := sql.Open("postgres", dsn)
+	if err != nil { t.Fatal(err) }
+	if err := raw.Ping(); err != nil { raw.Close(); t.Fatal(err) }
+	defer raw.Close()
+	db := &database{DB: raw, dialect: "postgres"}
+	server := httptest.NewServer(newServerWithDB(db, "").routes())
+	defer server.Close()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	payload := func(method, path, token, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, server.URL+path, bytes.NewBufferString(body))
+		if err != nil { t.Fatal(err) }
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" { req.Header.Set("Authorization", "Bearer "+token) }
+		res, err := http.DefaultClient.Do(req)
+		if err != nil { t.Fatal(err) }
+		return res
+	}
+	read := func(res *http.Response, target any, want int) {
+		t.Helper()
+		defer res.Body.Close()
+		if res.StatusCode != want { t.Fatalf("status=%d want=%d", res.StatusCode, want) }
+		if target != nil {
+			if err := json.NewDecoder(res.Body).Decode(target); err != nil { t.Fatal(err) }
+		}
+	}
+
+	var registered struct { Token string `json:"token"` }
+	res := payload(http.MethodPost, "/auth/register", "", fmt.Sprintf(
+		`{"business_name":"CI Business %s","full_name":"CI Owner","email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix, suffix))
+	read(res, &registered, http.StatusCreated)
+	if registered.Token == "" { t.Fatal("registration returned an empty bearer token") }
+
+	var branch Branch
+	res = payload(http.MethodPost, "/branches", registered.Token, `{"code":"CI","name":"CI Branch"}`)
+	read(res, &branch, http.StatusCreated)
+	if branch.ID < 1 { t.Fatal("branch insert did not return a generated ID") }
+
+	var product Product
+	res = payload(http.MethodPost, "/products", registered.Token,
+		fmt.Sprintf(`{"sku":"CI-%s","name":"CI Product","unit_price":12.5,"cost_price":7.25,"reorder_level":2}`, suffix))
+	read(res, &product, http.StatusCreated)
+	if product.ID < 1 { t.Fatal("product insert did not return a generated ID") }
+
+	res = payload(http.MethodPost, "/stock/receive", registered.Token,
+		fmt.Sprintf(`{"branch_id":%d,"product_id":%d,"quantity":5,"reference":"CI"}`, branch.ID, product.ID))
+	read(res, nil, http.StatusCreated)
+
+	res = payload(http.MethodPost, "/sales", registered.Token,
+		fmt.Sprintf(`{"branch_id":%d,"items":[{"product_id":%d,"quantity":2}]}`, branch.ID, product.ID))
+	var sale Sale
+	read(res, &sale, http.StatusCreated)
+	if sale.ID < 1 || sale.Total != 25 { t.Fatalf("unexpected sale: %+v", sale) }
+
+	res = payload(http.MethodGet, "/stock", registered.Token, "")
+	var stock []StockOut
+	read(res, &stock, http.StatusOK)
+	if len(stock) != 1 || stock[0].Quantity != 3 { t.Fatalf("unexpected stock after sale: %+v", stock) }
+
+	res = payload(http.MethodGet, "/reports/sales-summary?group_by=day", registered.Token, "")
+	var summary SalesSummary
+	read(res, &summary, http.StatusOK)
+	if summary.Totals.Orders != 1 || summary.Totals.Revenue != 25 { t.Fatalf("unexpected sales summary: %+v", summary.Totals) }
+
+	res = payload(http.MethodPost, fmt.Sprintf("/sales/%d/void", sale.ID), registered.Token, "")
+	read(res, nil, http.StatusOK)
+}
