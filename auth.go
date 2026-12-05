@@ -135,7 +135,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 		tenantID, err := insertID(tx, databaseDialect(tx), `INSERT INTO tenants(name,slug) VALUES(?,?)`, in.BusinessName, slug)
 		if err != nil { return err }
 		if _, err = tx.Exec(`INSERT INTO memberships(tenant_id,user_id,role) VALUES(?,?,'owner')`, tenantID, userID); err != nil { return err }
-		if _, err = tx.Exec(`INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(?,?,?)`, userID, tokenHash(token), expires); err != nil { return err }
+		if _, err = tx.Exec(`INSERT INTO sessions(user_id,tenant_id,token_hash,expires_at) VALUES(?,?,?,?)`, userID, tenantID, tokenHash(token), expires); err != nil { return err }
 		identity = authIdentity{UserID:userID,TenantID:tenantID,Email:in.Email,FullName:in.FullName,Role:"owner"}
 		return nil
 	})
@@ -145,7 +145,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if !s.allowAuthAttempt(r, 10) { return errf(http.StatusTooManyRequests, "too many login attempts; try again later") }
-	var in struct { Email string `json:"email"`; Password string `json:"password"` }
+	var in struct { Email string `json:"email"`; Password string `json:"password"`; TenantID int64 `json:"tenant_id"` }
 	if err := decode(w,r,&in); err != nil { return err }
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	var userID int64
@@ -154,11 +154,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	err := s.db.QueryRow(`SELECT id,password_hash,full_name,is_active FROM users WHERE email=?`,in.Email).Scan(&userID,&passwordHash,&fullName,&active)
 	if err != nil || active != 1 || !verifyPassword(passwordHash,in.Password) { return errf(http.StatusUnauthorized,"invalid email or password") }
 	var identity authIdentity
-	err = s.db.QueryRow(`SELECT m.tenant_id,m.role FROM memberships m WHERE m.user_id=? ORDER BY m.id LIMIT 1`,userID).Scan(&identity.TenantID,&identity.Role)
+	if in.TenantID > 0 {
+		err = s.db.QueryRow(`SELECT m.tenant_id,m.role FROM memberships m WHERE m.user_id=? AND m.tenant_id=?`,userID,in.TenantID).Scan(&identity.TenantID,&identity.Role)
+	} else {
+		err = s.db.QueryRow(`SELECT m.tenant_id,m.role FROM memberships m WHERE m.user_id=? ORDER BY m.id LIMIT 1`,userID).Scan(&identity.TenantID,&identity.Role)
+	}
 	if err != nil { return errf(http.StatusForbidden,"user has no active business membership") }
 	token, err := randomHex(32); if err != nil { return err }
 	expires := ts(time.Now().UTC().Add(sessionLifetime))
-	if _, err := s.db.Exec(`INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(?,?,?)`,userID,tokenHash(token),expires); err != nil { return err }
+	if _, err := s.db.Exec(`INSERT INTO sessions(user_id,tenant_id,token_hash,expires_at) VALUES(?,?,?,?)`,userID,identity.TenantID,tokenHash(token),expires); err != nil { return err }
 	identity.UserID, identity.Email, identity.FullName = userID,in.Email,fullName
 	return writeJSON(w,http.StatusOK,map[string]any{"token":token,"token_type":"Bearer","expires_at":expires,"user":identity})
 }
@@ -171,9 +175,8 @@ func (s *Server) identityFromRequest(r *http.Request) (*authIdentity, error) {
 	var identity authIdentity
 	err := s.db.QueryRow(`SELECT u.id,m.tenant_id,u.email,u.full_name,m.role
 		FROM sessions se JOIN users u ON u.id=se.user_id
-		JOIN memberships m ON m.user_id=u.id
-		WHERE se.token_hash=? AND se.expires_at>? AND u.is_active=1
-		ORDER BY m.id LIMIT 1`,tokenHash(token),ts(time.Now().UTC())).Scan(
+		JOIN memberships m ON m.user_id=u.id AND m.tenant_id=se.tenant_id
+		WHERE se.token_hash=? AND se.expires_at>? AND u.is_active=1`,tokenHash(token),ts(time.Now().UTC())).Scan(
 		&identity.UserID,&identity.TenantID,&identity.Email,&identity.FullName,&identity.Role)
 	if err != nil { return nil, errf(http.StatusUnauthorized,"invalid or expired session") }
 	return &identity,nil
