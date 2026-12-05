@@ -166,12 +166,12 @@ func (s *setter) add(col string, v any) {
 	s.args = append(s.args, v)
 }
 
-func (s *setter) apply(q dbtx, table string, id int64) error {
+func (s *setter) apply(q dbtx, table string, id, tenantID int64) error {
 	if len(s.cols) == 0 {
 		return nil
 	}
-	_, err := q.Exec("UPDATE "+table+" SET "+strings.Join(s.cols, ", ")+" WHERE id = ?",
-		append(s.args, id)...)
+	_, err := q.Exec("UPDATE "+table+" SET "+strings.Join(s.cols, ", ")+" WHERE id = ? AND tenant_id = ?",
+		append(s.args, id, tenantID)...)
 	return err
 }
 
