@@ -85,6 +85,26 @@ func ensureTenantFoundation(db *sql.DB) error {
 			unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents >= 0)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_po_items_order ON purchase_order_items(tenant_id,purchase_order_id)`,
+		`CREATE TABLE IF NOT EXISTS stocktakes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+			count_number TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','applied','cancelled')),
+			notes TEXT, created_at TEXT NOT NULL, applied_at TEXT,
+			UNIQUE(tenant_id,count_number)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_stocktakes_tenant_date ON stocktakes(tenant_id,created_at)`,
+		`CREATE TABLE IF NOT EXISTS stocktake_items (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id) ON DELETE CASCADE,
+			product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+			expected_quantity INTEGER NOT NULL CHECK(expected_quantity >= 0),
+			counted_quantity INTEGER NOT NULL CHECK(counted_quantity >= 0),
+			UNIQUE(tenant_id,stocktake_id,product_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_stocktake_items_stocktake ON stocktake_items(tenant_id,stocktake_id)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
