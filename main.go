@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sync"
 	"os/signal"
 	"syscall"
 	"time"
@@ -107,9 +108,13 @@ func openDB(path string) (*sql.DB, error) {
 type Server struct {
 	db     *sql.DB
 	apiKey string
+	authMu sync.Mutex
+	authAttempts map[string]authAttemptWindow
 }
 
-func newServer(db *sql.DB, apiKey string) *Server { return &Server{db: db, apiKey: apiKey} }
+func newServer(db *sql.DB, apiKey string) *Server {
+	return &Server{db: db, apiKey: apiKey, authAttempts: make(map[string]authAttemptWindow)}
+}
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
