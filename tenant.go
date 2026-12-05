@@ -111,6 +111,15 @@ func ensureTenantFoundation(db *sql.DB) error {
 			is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_customers_tenant_name ON customers(tenant_id,name)`,
+		`CREATE TABLE IF NOT EXISTS expenses (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			branch_id INTEGER REFERENCES branches(id) ON DELETE RESTRICT,
+			category TEXT NOT NULL, description TEXT NOT NULL,
+			amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+			spent_at TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_expenses_tenant_date ON expenses(tenant_id,spent_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_stocktake_items_stocktake ON stocktake_items(tenant_id,stocktake_id)`,
 	}
 	for _, statement := range statements {
