@@ -36,8 +36,8 @@
     { id: 'stock', label: 'Stock control', icon: '⇄' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'reports', label: 'Reports', icon: '▥' },
-    ...(user?.role === 'owner' ? [{ id: 'team', label: 'Team', icon: '♙' }] : []),
-    ...(['owner', 'manager'].includes(user?.role) ? [{ id: 'activity', label: 'Activity log', icon: '◷' }] : [])
+    { id: 'team', label: 'Team', icon: '♙' },
+    { id: 'activity', label: 'Activity log', icon: '◷' }
   ];
 
   async function api(path, options = {}) {
@@ -253,8 +253,8 @@
       <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav>
-        {#each nav as item}
-          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
+        {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
+          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
         {/each}
       </nav>
       <div class="sidebar-bottom">
