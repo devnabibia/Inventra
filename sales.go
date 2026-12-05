@@ -26,6 +26,7 @@ type Sale struct {
 	ID int64 `json:"id"`
 	BranchID int64 `json:"branch_id"`
 	Customer *string `json:"customer"`
+	CustomerID *int64 `json:"customer_id"`
 	Status string `json:"status"`
 	Total float64 `json:"total"`
 	CreatedAt string `json:"created_at"`
@@ -33,12 +34,12 @@ type Sale struct {
 	Payments []SalePayment `json:"payments"`
 }
 
-const saleCols = `id, branch_id, customer, status, total_cents, created_at`
+const saleCols = `id, branch_id, customer, customer_id, status, total_cents, created_at`
 
 func scanSale(sc scanner) (*Sale, error) {
 	var s Sale
 	var total int64
-	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.Status, &total, &s.CreatedAt)
+	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.CustomerID, &s.Status, &total, &s.CreatedAt)
 	s.Total = money(total)
 	s.Items = []SaleItem{}
 	s.Payments = []SalePayment{}
@@ -111,6 +112,7 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		BranchID int64   `json:"branch_id"`
 		Customer *string `json:"customer"`
+		CustomerID *int64 `json:"customer_id"`
 		Items    []struct {
 			ProductID int64 `json:"product_id"`
 			Quantity  int64 `json:"quantity"`
@@ -143,8 +145,17 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return err
 		}
-		newSaleID, err := insertID(tx, databaseDialect(tx), `INSERT INTO sales(branch_id, customer, created_at, tenant_id) VALUES (?, ?, ?, ?)`,
-			in.BranchID, in.Customer, ts(time.Now()), tenantIDFromRequest(r))
+		var customerID any
+		if in.CustomerID != nil {
+			if *in.CustomerID < 1 { return errf(http.StatusUnprocessableEntity, "customer_id must be positive") }
+			customer, err := getCustomer(tx, *in.CustomerID, tenantIDFromRequest(r))
+			if err != nil { return err }
+			if !customer.IsActive { return errf(http.StatusConflict, "customer is inactive") }
+			in.Customer = &customer.Name
+			customerID = *in.CustomerID
+		}
+		newSaleID, err := insertID(tx, databaseDialect(tx), `INSERT INTO sales(branch_id, customer, customer_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?)`,
+			in.BranchID, in.Customer, customerID, ts(time.Now()), tenantIDFromRequest(r))
 		if err != nil { return err }
 		saleID = newSaleID
 
