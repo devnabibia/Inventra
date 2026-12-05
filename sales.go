@@ -124,6 +124,20 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &in); err != nil {
 		return err
 	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(idempotencyKey) > 128 {
+		return errf(http.StatusUnprocessableEntity, "Idempotency-Key must be at most 128 characters")
+	}
+	if idempotencyKey != "" {
+		var existingID int64
+		err := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID)
+		if err == nil {
+			existing, getErr := getSale(s.db, existingID, tenantIDFromRequest(r))
+			if getErr != nil { return getErr }
+			return writeJSON(w, http.StatusOK, existing)
+		}
+		if !errors.Is(err, sql.ErrNoRows) { return err }
+	}
 	if len(in.Items) == 0 {
 		return errf(http.StatusUnprocessableEntity, "items must contain at least one line")
 	}
@@ -204,16 +218,31 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		for _, payment := range payments {
 			if _, err := tx.Exec(`INSERT INTO sale_payments(tenant_id, sale_id, cashier_shift_id, method, amount_cents, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantIDFromRequest(r), saleID, shiftValue, strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference, ts(time.Now())); err != nil { return err }
 		}
+		if idempotencyKey != "" {
+			if _, err := tx.Exec(`INSERT INTO sale_idempotency(tenant_id,idempotency_key,sale_id,created_at) VALUES (?,?,?,?)`, tenantIDFromRequest(r), idempotencyKey, saleID, ts(time.Now())); err != nil { return err }
+		}
 		return nil
 	})
 	if err != nil {
+		// A concurrent retry may win the unique idempotency key after our
+		// transaction began. Return that committed sale instead of duplicating it.
+		if idempotencyKey != "" {
+			var existingID int64
+			if lookupErr := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID); lookupErr == nil {
+				existing, getErr := getSale(s.db, existingID, tenantIDFromRequest(r))
+				if getErr != nil { return getErr }
+				return writeJSON(w, http.StatusOK, existing)
+			}
+		}
 		return err
 	}
 	sale, err := getSale(s.db, saleID, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusCreated, sale)
+	status := http.StatusCreated
+	if idempotencyKey != "" { status = http.StatusCreated }
+	return writeJSON(w, status, sale)
 }
 
 func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
