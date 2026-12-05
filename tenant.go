@@ -45,6 +45,15 @@ func ensureTenantFoundation(db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS sale_idempotency (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			idempotency_key TEXT NOT NULL,
+			sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+			created_at TEXT NOT NULL,
+			UNIQUE(tenant_id,idempotency_key)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_sale_idempotency_sale ON sale_idempotency(tenant_id,sale_id)`,
 		`CREATE TABLE IF NOT EXISTS audit_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
