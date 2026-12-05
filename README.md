@@ -16,6 +16,8 @@ TouchIn is a Go-based, multi-branch inventory and sales API for small and growin
 
 ## Technology
 
+- Svelte 5 + Vite dashboard in [`web/`](web/README.md)
+
 - Go (version declared in [go.mod](go.mod))
 - `net/http` with method-aware routing
 - SQLite using the pure-Go `modernc.org/sqlite` driver
@@ -24,6 +26,18 @@ TouchIn is a Go-based, multi-branch inventory and sales API for small and growin
 Money is stored as integer cents. Sales retain the unit price and cost at the time of sale, so historical reports are not changed by later product edits.
 
 ## Run locally
+
+Start the API in one terminal and the dashboard in another:
+
+```bash
+go run .
+cd web
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The Vite proxy forwards `/api` requests to the Go API on port 8080.
+
 
 ```bash
 go mod download
@@ -39,7 +53,8 @@ The API listens on `http://localhost:8080` by default.
 |---|---|---|
 | `ADDR` | `:8080` | HTTP listen address |
 | `DB_PATH` | `inventory.db` | SQLite database path |
-| `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests; `/health` and `/auth/*` do not require this key |
+| `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests |
+| `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API; keep empty for same-origin/local proxy use |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
