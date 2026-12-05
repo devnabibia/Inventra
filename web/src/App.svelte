@@ -22,7 +22,7 @@
   let customerSales = [];
   let activeCustomer = null;
   let expenses = [];
-  let financialSummary = { revenue: 0, cost_of_goods: 0, gross_profit: 0, expenses: 0, net_profit: 0, orders: 0, expense_count: 0 };
+  let financialSummary = { revenue: 0, cost_of_goods: 0, gross_profit: 0, refunds: 0, expenses: 0, net_profit: 0, orders: 0, expense_count: 0 };
   let expenseForm = { branch_id: '', category: 'Rent', description: '', amount: '', spent_at: new Date().toISOString().slice(0, 10) };
   let purchaseOrders = [];
   let stocktakes = [];
@@ -835,7 +835,7 @@
             </article>
             <article class="panel">
               <div class="panel-heading"><div><h3>Expense summary</h3><p>{financialSummary.expense_count} active expenses in the selected reporting period.</p></div></div>
-              <div class="rank-list"><div class="rank-item"><span class="rank-number">01</span><div class="rank-copy"><strong>Operating expenses</strong><small>Not voided</small></div><b>{money(financialSummary.expenses)}</b></div><div class="rank-item"><span class="rank-number">02</span><div class="rank-copy"><strong>Net profit</strong><small>Gross profit less expenses</small></div><b>{money(financialSummary.net_profit)}</b></div></div>
+              <div class="rank-list"><div class="rank-item"><span class="rank-number">01</span><div class="rank-copy"><strong>Operating expenses</strong><small>Not voided</small></div><b>{money(financialSummary.expenses)}</b></div><div class="rank-item"><span class="rank-number">02</span><div class="rank-copy"><strong>Net profit</strong><small>Gross profit less expenses</small></div><b>{money(financialSummary.net_profit)}</b></div><div class="rank-item"><span class="rank-number">03</span><div class="rank-copy"><strong>Customer refunds</strong><small>Recorded sales returns</small></div><b>{money(financialSummary.refunds)}</b></div></div>
             </article>
           </section>
           <section class="panel">
