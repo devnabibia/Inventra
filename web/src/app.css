@@ -232,7 +232,7 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
 .payment-form{border-top:1px solid #edf0f4;padding-top:14px}
 .payment-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .payment-heading strong{font-size:11px;color:#344258}
-.payment-row{display:grid;grid-template-columns:1fr 1fr 18px;gap:8px;margin-bottom:8px}
+.payment-row{display:grid;grid-template-columns: .8fr 1fr 1.2fr 18px;gap:8px;margin-bottom:8px}
 .payment-row select,.payment-row input{height:38px;font-size:11px}
 .payment-row .text-button{font-size:16px}
 .payment-hint{font-size:9px;color:#9aa5b3;line-height:1.5;margin:8px 0 12px}
