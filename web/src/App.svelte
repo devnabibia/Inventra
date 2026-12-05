@@ -21,6 +21,9 @@
   let customerForm = { name: '', phone: '', email: '', address: '', tax_number: '', notes: '' };
   let customerSales = [];
   let activeCustomer = null;
+  let expenses = [];
+  let financialSummary = { revenue: 0, cost_of_goods: 0, gross_profit: 0, expenses: 0, net_profit: 0, orders: 0, expense_count: 0 };
+  let expenseForm = { branch_id: '', category: 'Rent', description: '', amount: '', spent_at: new Date().toISOString().slice(0, 10) };
   let purchaseOrders = [];
   let stocktakes = [];
   let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
@@ -59,6 +62,7 @@
     { id: 'stock', label: 'Stock control', icon: '⇄' },
     { id: 'purchasing', label: 'Purchasing', icon: '▤' },
     { id: 'customers', label: 'Customers', icon: '♙' },
+    { id: 'finance', label: 'Finance', icon: '◈' },
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'sales', label: 'Sales', icon: '↗' },
@@ -349,6 +353,38 @@
     finally { busy = false; }
   }
 
+  async function loadFinance() {
+    try {
+      const [expenseRows, summaryRow] = await Promise.all([api('/expenses?limit=100'), api('/reports/financial-summary')]);
+      expenses = expenseRows || [];
+      financialSummary = summaryRow || financialSummary;
+      if (!expenseForm.branch_id && branches.length) expenseForm.branch_id = String(branches[0].id);
+    } catch (err) { error = err.message; }
+  }
+
+  async function createExpense(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/expenses', { method: 'POST', body: JSON.stringify({
+        branch_id: expenseForm.branch_id ? Number(expenseForm.branch_id) : null,
+        category: expenseForm.category, description: expenseForm.description,
+        amount: Number(expenseForm.amount), spent_at: expenseForm.spent_at
+      }) });
+      expenseForm = { ...expenseForm, description: '', amount: '' };
+      notice = 'Expense recorded in the business ledger.';
+      await loadFinance();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function voidExpense(id) {
+    if (!confirm('Void this expense? It will remain in history but will no longer affect net profit.')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/expenses/${id}/void`, { method: 'POST' }); notice = 'Expense voided.'; await loadFinance(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function createCustomer(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
@@ -533,7 +569,7 @@
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
-          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
         {/each}
       </nav>
       <div class="sidebar-bottom">
@@ -725,6 +761,39 @@
               <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
             </section>
           {/if}
+        {:else if view === 'finance'}
+          <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div>
+          <section class="metric-grid report-metrics">
+            <article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(financialSummary.revenue)}</strong><small>{financialSummary.orders} completed sales</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Cost of goods</span><span class="metric-icon blue">▦</span></div><strong>{money(financialSummary.cost_of_goods)}</strong><small>Recorded product costs</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(financialSummary.gross_profit)}</strong><small>Revenue less cost of goods</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Net profit</span><span class="metric-icon orange">∑</span></div><strong>{money(financialSummary.net_profit)}</strong><small>After {money(financialSummary.expenses)} in expenses</small></article>
+          </section>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Record an expense</h3><p>Capture rent, utilities, transport, salaries and other operating costs.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createExpense}>
+                  <div class="field-row"><label>Category<select bind:value={expenseForm.category}><option>Rent</option><option>Utilities</option><option>Transport</option><option>Salaries</option><option>Marketing</option><option>Repairs</option><option>Supplies</option><option>Taxes</option><option>Other</option></select></label><label>Amount (KES)<input type="number" min="0.01" step="0.01" bind:value={expenseForm.amount} required /></label></div>
+                  <label>Description<input bind:value={expenseForm.description} required maxlength="500" placeholder="What was this expense for?" /></label>
+                  <div class="field-row"><label>Branch (optional)<select bind:value={expenseForm.branch_id}><option value="">Business-wide</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Date<input type="date" bind:value={expenseForm.spent_at} required /></label></div>
+                  <button class="btn primary" disabled={busy}>Save expense →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can record or void expenses.</p>{/if}
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Expense summary</h3><p>{financialSummary.expense_count} active expenses in the selected reporting period.</p></div></div>
+              <div class="rank-list"><div class="rank-item"><span class="rank-number">01</span><div class="rank-copy"><strong>Operating expenses</strong><small>Not voided</small></div><b>{money(financialSummary.expenses)}</b></div><div class="rank-item"><span class="rank-number">02</span><div class="rank-copy"><strong>Net profit</strong><small>Gross profit less expenses</small></div><b>{money(financialSummary.net_profit)}</b></div></div>
+            </article>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Expense ledger</h3><p>Latest recorded business expenses.</p></div></div>
+            {#if expenses.length}
+              <div class="table-wrap"><table><thead><tr><th>Date</th><th>Category / description</th><th>Branch</th><th class="right">Amount</th><th>Status</th><th></th></tr></thead><tbody>
+                {#each expenses as expense}<tr><td>{dateLabel(expense.spent_at)}</td><td class="strong">{expense.category}<small class="sub-cell">{expense.description}</small></td><td>{expense.branch_name || 'Business-wide'}</td><td class="right strong">{money(expense.amount)}</td><td><span class="status-pill">{expense.voided_at ? 'Voided' : 'Active'}</span></td><td>{#if !expense.voided_at && (user?.role === 'owner' || user?.role === 'manager')}<button class="text-button danger-text" disabled={busy} onclick={() => voidExpense(expense.id)}>Void</button>{/if}</td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No expenses recorded</strong><p>Expenses will appear here after you add them.</p></div>{/if}
+          </section>
         {:else if view === 'customers'}
           <div class="page-heading"><div><span class="eyebrow">CUSTOMER RELATIONSHIPS</span><h1>Customers</h1><p>Keep customer details, purchase history and lifetime sales in one place.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh customers</button></div>
           <section class="content-grid management-grid">
