@@ -118,6 +118,16 @@ func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
 	if create.Code != http.StatusCreated { t.Fatalf("create branch: %d %s", create.Code, create.Body.String()) }
 	var branch Branch
 	if err := json.Unmarshal(create.Body.Bytes(), &branch); err != nil { t.Fatal(err) }
+	productResp := authRequest(t, handler, "POST", "/products", map[string]any{"sku":"TENANT-A-SKU","name":"Tenant A Product","unit_price":12.5,"cost_price":5}, tokenA)
+	if productResp.Code != http.StatusCreated { t.Fatalf("create product: %d %s", productResp.Code, productResp.Body.String()) }
+	var product Product
+	if err := json.Unmarshal(productResp.Body.Bytes(), &product); err != nil { t.Fatal(err) }
+	receive := authRequest(t, handler, "POST", "/stock/receive", map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity":10}, tokenA)
+	if receive.Code != http.StatusCreated { t.Fatalf("receive stock: %d %s", receive.Code, receive.Body.String()) }
+	saleResp := authRequest(t, handler, "POST", "/sales", map[string]any{"branch_id":branch.ID,"items":[]map[string]int64{{"product_id":product.ID,"quantity":2}}}, tokenA)
+	if saleResp.Code != http.StatusCreated { t.Fatalf("create sale: %d %s", saleResp.Code, saleResp.Body.String()) }
+	var sale Sale
+	if err := json.Unmarshal(saleResp.Body.Bytes(), &sale); err != nil { t.Fatal(err) }
 
 	listA := authRequest(t, handler, "GET", "/branches", nil, tokenA)
 	if listA.Code != http.StatusOK { t.Fatalf("list A: %d %s", listA.Code, listA.Body.String()) }
@@ -130,6 +140,23 @@ func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
 	var branchesB []Branch
 	if err := json.Unmarshal(listB.Body.Bytes(), &branchesB); err != nil { t.Fatal(err) }
 	if len(branchesB) != 0 { t.Fatalf("tenant B saw tenant A branches: %+v", branchesB) }
+
+	for _, path := range []string{"/stock", "/sales", "/reports/low-stock", "/reports/branch-performance", "/reports/inventory-valuation"} {
+		resp := authRequest(t, handler, "GET", path, nil, tokenB)
+		if resp.Code != http.StatusOK { t.Fatalf("tenant B %s: %d %s", path, resp.Code, resp.Body.String()) }
+		switch path {
+		case "/stock":
+			var rows []StockOut; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A stock: %+v", rows) }
+		case "/sales":
+			var rows []Sale; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A sales: %+v", rows) }
+		case "/reports/low-stock", "/reports/branch-performance":
+			var rows []map[string]any; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B report %s leaked rows: %+v", path, rows) }
+		case "/reports/inventory-valuation":
+			var result Valuation; if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil { t.Fatal(err) }; if len(result.Branches) != 0 || result.Totals.Units != 0 { t.Fatalf("tenant B valuation leaked data: %+v", result) }
+		}
+	}
+	getSaleB := authRequest(t, handler, "GET", "/sales/"+itoa(sale.ID), nil, tokenB)
+	if getSaleB.Code != http.StatusNotFound { t.Fatalf("cross-tenant sale lookup status=%d", getSaleB.Code) }
 
 	getB := authRequest(t, handler, "GET", "/branches/"+itoa(branch.ID), nil, tokenB)
 	if getB.Code != http.StatusNotFound { t.Fatalf("cross-tenant branch lookup status=%d body=%s", getB.Code, getB.Body.String()) }
