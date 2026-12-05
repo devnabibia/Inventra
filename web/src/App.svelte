@@ -29,12 +29,23 @@
   let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
   let saleForm = { branch_id: '', product_id: '', quantity: 1, customer: '' };
+  let posBranchId = '';
+  let posCustomer = '';
+  let posBarcode = '';
+  let posCart = [];
+  let posPayments = [{ method: 'cash', amount: '' }];
+  let posShift = null;
+  let shiftFloat = '0';
+  let shiftClosing = '';
+  let lastReceipt = null;
+  $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
 
   const nav = [
     { id: 'overview', label: 'Overview', icon: '◫' },
     { id: 'products', label: 'Products', icon: '▦' },
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
+    { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'reports', label: 'Reports', icon: '▥' },
     { id: 'team', label: 'Team', icon: '♙' },
@@ -219,6 +230,99 @@
     finally { busy = false; }
   }
 
+  async function loadCurrentShift() {
+    try { const result = await api('/pos/shifts/current'); posShift = result?.shift || null; }
+    catch (err) { posShift = null; }
+  }
+
+  async function startCashierShift(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/pos/shifts', { method: 'POST', body: JSON.stringify({ branch_id: Number(posBranchId), opening_float: Number(shiftFloat || 0) }) });
+      posShift = result; notice = 'Cashier shift opened. You can now start checking out customers.';
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function endCashierShift(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api(`/pos/shifts/${posShift.id}/close`, { method: 'POST', body: JSON.stringify({ closing_count: Number(shiftClosing) }) });
+      posShift = null; shiftClosing = ''; notice = `Shift closed. Closing cash counted: ${money(result.closing_count)}.`;
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function availableFor(productId) {
+    const balance = stock.find(row => Number(row.product_id) === Number(productId) && Number(row.branch_id) === Number(posBranchId));
+    return Number(balance?.quantity || 0);
+  }
+
+  function addToCart(product) {
+    if (!posBranchId) { error = 'Choose a branch before adding products.'; return; }
+    const available = availableFor(product.id);
+    const existing = posCart.find(line => line.product_id === product.id);
+    if ((existing?.quantity || 0) + 1 > available) { error = `Only ${available} units of ${product.name} are available at this branch.`; return; }
+    error = '';
+    if (existing) posCart = posCart.map(line => line.product_id === product.id ? { ...line, quantity: line.quantity + 1 } : line);
+    else posCart = [...posCart, { product_id: product.id, name: product.name, sku: product.sku, unit_price: product.unit_price, quantity: 1 }];
+  }
+
+  function updateCartQuantity(productId, quantity) {
+    const next = Number(quantity);
+    if (!Number.isInteger(next) || next < 1) { posCart = posCart.filter(line => line.product_id !== productId); return; }
+    const line = posCart.find(item => item.product_id === productId);
+    if (next > availableFor(productId)) { error = `Only ${availableFor(productId)} units are available.`; return; }
+    error = '';
+    posCart = posCart.map(item => item.product_id === productId ? { ...item, quantity: next } : item);
+  }
+
+  function addBarcodeProduct(event) {
+    event.preventDefault();
+    const value = posBarcode.trim().toLowerCase();
+    const product = products.find(item => String(item.sku).toLowerCase() === value);
+    if (!product) { error = 'No product matches that barcode or SKU.'; return; }
+    addToCart(product); posBarcode = '';
+  }
+
+  function addPaymentLine() {
+    posPayments = [...posPayments, { method: 'mpesa', amount: '' }];
+  }
+
+  function removePaymentLine(index) {
+    if (posPayments.length === 1) return;
+    posPayments = posPayments.filter((_, i) => i !== index);
+  }
+
+  async function checkoutPOS(event) {
+    event.preventDefault();
+    if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
+    if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
+    const payments = posPayments.map(line => ({ method: line.method, amount: Number(line.amount) }));
+    if (payments.length === 1 && (!payments[0].amount || payments[0].amount <= 0)) payments[0].amount = Number(posTotal.toFixed(2));
+    if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
+      error = 'Payment amounts must add up to the order total.'; return;
+    }
+    busy = true; error = ''; notice = '';
+    const receiptLines = posCart.map(line => ({ ...line }));
+    try {
+      const sale = await api('/sales', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
+        shift_id: posShift.id,
+        items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
+        payments
+      }) });
+      lastReceipt = { ...sale, receiptLines };
+      posCart = []; posCustomer = ''; posPayments = [{ method: 'cash', amount: '' }];
+      notice = `Sale #${sale.id} completed. Receipt is ready.`;
+      await refreshData();
+      await loadCurrentShift();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function printReceipt() { window.print(); }
+
   async function voidSale(id) {
     if (!confirm('Void this sale and return its items to stock?')) return;
     busy = true; error = ''; notice = '';
@@ -227,7 +331,7 @@
     finally { busy = false; }
   }
 
-  onMount(async () => { if (token) { await loadMemberships(); await refreshData(); } });
+  onMount(async () => { if (token) { await loadMemberships(); await refreshData(); await loadCurrentShift(); } });
 </script>
 
 <svelte:head>
@@ -343,6 +447,64 @@
             <article class="panel"><div class="panel-heading"><div><h3>Receive stock</h3><p>Incoming quantities are added to the stock ledger</p></div></div><form class="form-stack compact" onsubmit={receiveStock}><label>Branch<select bind:value={stockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={stockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity received<input type="number" min="1" step="1" bind:value={stockForm.quantity} required /></label><label>Note<input bind:value={stockForm.note} placeholder="Supplier delivery, purchase order…" /></label><button class="btn primary" disabled={busy || !branches.length || !products.length}>Record receipt <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
           </section>
+        {:else if view === 'pos'}
+          <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">${posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
+          {#if !posShift}
+            <section class="panel shift-panel">
+              <div><h3>Open your cashier shift</h3><p>Choose the branch and enter the opening cash float before serving customers.</p></div>
+              <form class="shift-form" onsubmit={startCashierShift}>
+                <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                <label>Opening float (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
+                <button class="btn primary" disabled={busy || !branches.length}>Open shift →</button>
+              </form>
+            </section>
+          {:else}
+            <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {new Date(posShift.opened_at).toLocaleTimeString('en-KE', {hour:'2-digit',minute:'2-digit'})}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
+          {/if}
+          <section class="pos-layout">
+            <article class="panel pos-catalogue">
+              <div class="panel-heading"><div><h3>Product catalogue</h3><p>Tap an item to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
+              <label class="pos-branch">Selling branch<select bind:value={posBranchId} disabled={!!posShift}>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
+              <div class="pos-products">
+                {#each products as product}
+                  <button class="pos-product" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>
+                    <span class="pos-product-icon">{product.name.slice(0,1).toUpperCase()}</span><strong>{product.name}</strong><small>{product.sku}</small><b>{money(product.unit_price)}</b><em>{availableFor(product.id)} available</em>
+                  </button>
+                {/each}
+              </div>
+            </article>
+            <article class="panel pos-checkout">
+              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => posCart = []} disabled={!posCart.length}>Clear cart</button></div>
+              <label class="pos-customer">Customer (optional)<input bind:value={posCustomer} placeholder="Walk-in customer" /></label>
+              {#if posCart.length}
+                <div class="cart-lines">
+                  {#each posCart as line}
+                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => posCart = posCart.filter(item => item.product_id !== line.product_id)}>×</button></div>
+                  {/each}
+                </div>
+              {:else}
+                <div class="empty-state small"><span>▣</span><strong>Your cart is empty</strong><p>Select products or scan a barcode to begin.</p></div>
+              {/if}
+              <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
+              <form class="payment-form" onsubmit={checkoutPOS}>
+                <div class="payment-heading"><strong>Payment</strong><button type="button" class="text-button" onclick={addPaymentLine} disabled={!posShift}>＋ Split payment</button></div>
+                {#each posPayments as payment, i}
+                  <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
+                {/each}
+                <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
+                <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
+              </form>
+            </article>
+          </section>
+          {#if lastReceipt}
+            <section class="panel receipt-panel" id="pos-receipt">
+              <div class="receipt-head"><div><span class="eyebrow">INVENTRA RECEIPT</span><h3>Sale #{lastReceipt.id}</h3><p>{dateLabel(lastReceipt.created_at)} · {lastReceipt.customer || 'Walk-in customer'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
+              {#each lastReceipt.receiptLines as line}<div class="receipt-line"><span>{line.name} × {line.quantity}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
+              <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
+              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
+            </section>
+          {/if}
         {:else if view === 'sales'}
           <div class="page-heading"><div><span class="eyebrow">REVENUE</span><h1>Sales</h1><p>Record transactions and keep sales history accurate.</p></div></div>
           <section class="content-grid management-grid">
