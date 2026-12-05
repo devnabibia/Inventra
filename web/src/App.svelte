@@ -887,6 +887,7 @@
           </section>
           <section class="panel">
             <div class="panel-heading"><div><h3>Process a partial return</h3><p>Record returned items, refund method and whether the goods are put back into stock.</p></div></div>
+            {#if user?.role === 'owner' || user?.role === 'manager'}
             <form class="form-stack compact" onsubmit={createSaleReturn}>
               <label>Completed sale<select bind:value={returnForm.sale_id} required onchange={loadSaleReturns}><option value="">Choose sale</option>{#each sales.filter(sale => sale.status === 'completed') as sale}<option value={sale.id}>Sale #{sale.id} · {dateLabel(sale.created_at)} · {money(sale.total)}</option>{/each}</select></label>
               {#if selectedReturnSale?.items?.length}
@@ -897,6 +898,7 @@
                 <button class="btn primary" disabled={busy}>Record return →</button>
               {:else}<p class="muted">Choose a completed sale to select items for return.</p>{/if}
             </form>
+            {:else}<p class="muted">Only owners and managers can process returns and issue refunds.</p>{/if}
             {#if saleReturns.length}
               <div class="table-wrap"><table><thead><tr><th>Return</th><th>Reason</th><th>Items</th><th>Refund</th><th>Restocked</th></tr></thead><tbody>{#each saleReturns as returned}<tr><td class="strong">{returned.return_number}<small class="sub-cell">{dateLabel(returned.created_at)}</small></td><td>{returned.reason}</td><td>{returned.items.map(item => item.product_name + ' × ' + item.quantity).join(', ')}</td><td class="right strong">{money(returned.refund_amount)} · {returned.refund_method}</td><td>{returned.restocked ? 'Yes' : 'No'}</td></tr>{/each}</tbody></table></div>
             {/if}
