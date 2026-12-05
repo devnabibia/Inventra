@@ -129,6 +129,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /auth/me", wrap(s.me))
 	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
 	mux.HandleFunc("GET /audit", s.requireRoles(wrap(s.listAuditEvents), "owner", "manager"))
+	mux.HandleFunc("GET /team/members", s.requireRoles(wrap(s.listTeamMembers), "owner"))
+	mux.HandleFunc("POST /team/members", s.requireRoles(wrap(s.addTeamMember), "owner"))
+	mux.HandleFunc("PATCH /team/members/{userID}", s.requireRoles(wrap(s.updateTeamMemberRole), "owner"))
+	mux.HandleFunc("DELETE /team/members/{userID}", s.requireRoles(wrap(s.removeTeamMember), "owner"))
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
