@@ -141,12 +141,22 @@ func TestInventoryRoutesAreIsolatedBetweenRegisteredTenants(t *testing.T) {
 	if err := json.Unmarshal(listB.Body.Bytes(), &branchesB); err != nil { t.Fatal(err) }
 	if len(branchesB) != 0 { t.Fatalf("tenant B saw tenant A branches: %+v", branchesB) }
 
-	for _, path := range []string{"/stock", "/sales", "/reports/sales-summary", "/reports/top-products", "/reports/low-stock", "/reports/branch-performance", "/reports/inventory-valuation"} {
+	productListB := authRequest(t, handler, "GET", "/products", nil, tokenB)
+	if productListB.Code != http.StatusOK { t.Fatalf("tenant B products: %d %s", productListB.Code, productListB.Body.String()) }
+	var productsB []Product
+	if err := json.Unmarshal(productListB.Body.Bytes(), &productsB); err != nil { t.Fatal(err) }
+	if len(productsB) != 0 { t.Fatalf("tenant B saw tenant A products: %+v", productsB) }
+	getProductB := authRequest(t, handler, "GET", "/products/"+itoa(product.ID), nil, tokenB)
+	if getProductB.Code != http.StatusNotFound { t.Fatalf("cross-tenant product lookup status=%d", getProductB.Code) }
+
+	for _, path := range []string{"/stock", "/stock/movements", "/sales", "/reports/sales-summary", "/reports/top-products", "/reports/low-stock", "/reports/branch-performance", "/reports/inventory-valuation"} {
 		resp := authRequest(t, handler, "GET", path, nil, tokenB)
 		if resp.Code != http.StatusOK { t.Fatalf("tenant B %s: %d %s", path, resp.Code, resp.Body.String()) }
 		switch path {
 		case "/stock":
 			var rows []StockOut; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A stock: %+v", rows) }
+		case "/stock/movements":
+			var rows []Movement; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A movements: %+v", rows) }
 		case "/sales":
 			var rows []Sale; if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil { t.Fatal(err) }; if len(rows) != 0 { t.Fatalf("tenant B saw tenant A sales: %+v", rows) }
 		case "/reports/sales-summary":
