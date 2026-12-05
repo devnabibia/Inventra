@@ -61,7 +61,9 @@ func TestPOSShiftAndSplitPaymentFlow(t *testing.T) {
 		"items":[]any{map[string]any{"product_id":product.ID,"quantity":1}},
 		"payments":[]any{map[string]any{"method":"card","amount":1.00}},
 	}, http.StatusUnprocessableEntity, nil)
-	do("POST", "/pos/shifts/"+itoa(shift.ID)+"/close", map[string]any{"closing_count":2010.50}, http.StatusOK, nil)
+	var closed CashierShift
+	do("POST", "/pos/shifts/"+itoa(shift.ID)+"/close", map[string]any{"closing_count":2010.50}, http.StatusOK, &closed)
+	if closed.ExpectedCash != 2005.20 || closed.Difference == nil || *closed.Difference < 5.29 || *closed.Difference > 5.31 { t.Fatalf("cash reconciliation wrong: %+v", closed) }
 	var current map[string]any
 	do("GET", "/pos/shifts/current", nil, http.StatusOK, &current)
 	if current["shift"] != nil { t.Fatalf("closed shift is still current: %+v", current) }
