@@ -251,7 +251,7 @@
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
       const result = await api(`/pos/shifts/${posShift.id}/close`, { method: 'POST', body: JSON.stringify({ closing_count: Number(shiftClosing) }) });
-      posShift = null; shiftClosing = ''; notice = `Shift closed. Closing cash counted: ${money(result.closing_count)}.`;
+      posShift = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`;
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -462,7 +462,7 @@
               </form>
             </section>
           {:else}
-            <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {new Date(posShift.opened_at).toLocaleTimeString('en-KE', {hour:'2-digit',minute:'2-digit'})}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
+            <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Expected cash {money(posShift.expected_cash)} · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
           {/if}
           <section class="pos-layout">
             <article class="panel pos-catalogue">
