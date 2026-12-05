@@ -1,0 +1,91 @@
+name: PostgreSQL schema CI
+
+on:
+  push:
+    branches: [master, main, "build/**"]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-schema:
+    name: Validate Inventra PostgreSQL migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: inventra
+          POSTGRES_PASSWORD: inventra_test
+          POSTGRES_DB: inventra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventra -d inventra_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: inventra_test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Apply schema migrations
+        run: |
+          set -euo pipefail
+          for migration in \
+            migrations/001_inventra_postgres.sql \
+            migrations/002_tenant_integrity_and_rls.sql \
+            migrations/003_stock_upsert_compatibility.sql \
+            migrations/004_default_tenant_seed.sql
+          do
+            echo "Applying $migration"
+            psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
+          done
+      - name: Verify tenant isolation and stock upsert constraints
+        run: |
+          psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test <<'SQL'
+          DO $$
+          DECLARE
+            secured_tables integer;
+            required_constraints integer;
+            default_tenant integer;
+          BEGIN
+            SELECT count(*) INTO secured_tables
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relname IN (
+                'tenants','users','memberships','sessions','branches',
+                'products','stock','stock_movements','sales','sale_items'
+              )
+              AND c.relrowsecurity;
+            IF secured_tables <> 10 THEN
+              RAISE EXCEPTION 'Expected RLS on 10 tables, found %', secured_tables;
+            END IF;
+
+            SELECT count(*) INTO required_constraints
+            FROM pg_constraint
+            WHERE conname IN (
+              'stock_branch_same_tenant_fk',
+              'stock_product_same_tenant_fk',
+              'movements_branch_same_tenant_fk',
+              'movements_product_same_tenant_fk',
+              'sales_branch_same_tenant_fk',
+              'sale_items_sale_same_tenant_fk',
+              'sale_items_product_same_tenant_fk',
+              'stock_branch_product_key'
+            );
+            IF required_constraints <> 8 THEN
+              RAISE EXCEPTION 'Expected 8 tenant/stock constraints, found %', required_constraints;
+            END IF;
+
+            SELECT count(*) INTO default_tenant
+            FROM tenants WHERE id = 1 AND slug = 'default';
+            IF default_tenant <> 1 THEN
+              RAISE EXCEPTION 'Default tenant seed missing';
+            END IF;
+          END $$;
+          SQL
