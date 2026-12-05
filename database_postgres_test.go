@@ -180,6 +180,19 @@ func TestPostgresAPI(t *testing.T) {
 	if expense.VoidedAt == nil { t.Fatalf("expense void did not persist: %+v", expense) }
 	t.Log("expense ledger and financial summary passed")
 
+	var partialReturn SaleReturn
+	res = payload(http.MethodPost, fmt.Sprintf("/sales/%d/returns", customerSale.ID), registered.Token,
+		fmt.Sprintf(`{"reason":"CI partial return","refund_method":"mpesa","restock":true,"items":[{"sale_item_id":%d,"quantity":1}]}`, customerSale.Items[0].ID))
+	read(res, &partialReturn, http.StatusCreated)
+	if partialReturn.RefundAmount != 12.5 || !partialReturn.Restocked { t.Fatalf("partial return failed: %+v", partialReturn) }
+	res = payload(http.MethodPost, fmt.Sprintf("/sales/%d/void", customerSale.ID), registered.Token, "")
+	read(res, nil, http.StatusConflict)
+	var returns []*SaleReturn
+	res = payload(http.MethodGet, fmt.Sprintf("/sales/%d/returns", customerSale.ID), registered.Token, "")
+	read(res, &returns, http.StatusOK)
+	if len(returns) != 1 { t.Fatalf("return history failed: %+v", returns) }
+	t.Log("partial sales return and refund workflow passed")
+
 	var loggedIn struct { Token string `json:"token"` }
 	res = payload(http.MethodPost, "/auth/login", "", fmt.Sprintf(
 		`{"email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix))
