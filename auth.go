@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"net"
 	"strings"
 	"time"
 )
@@ -76,7 +77,40 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type authAttemptWindow struct {
+	started time.Time
+	count int
+}
+
+func (s *Server) allowAuthAttempt(r *http.Request, limit int) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil { host = r.RemoteAddr }
+	if host == "" { host = "unknown" }
+	now := time.Now()
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if s.authAttempts == nil { s.authAttempts = make(map[string]authAttemptWindow) }
+	// Bound memory use and discard expired windows opportunistically.
+	if len(s.authAttempts) > 10000 {
+		for ip, window := range s.authAttempts {
+			if now.Sub(window.started) >= 15*time.Minute { delete(s.authAttempts, ip) }
+		}
+	}
+	window := s.authAttempts[host]
+	if window.started.IsZero() || now.Sub(window.started) >= 15*time.Minute {
+		window = authAttemptWindow{started: now}
+	}
+	if window.count >= limit {
+		s.authAttempts[host] = window
+		return false
+	}
+	window.count++
+	s.authAttempts[host] = window
+	return true
+}
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
+	if !s.allowAuthAttempt(r, 5) { return errf(http.StatusTooManyRequests, "too many registration attempts; try again later") }
 	var in struct {
 		BusinessName string `json:"business_name"`
 		FullName string `json:"full_name"`
@@ -113,6 +147,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
+	if !s.allowAuthAttempt(r, 10) { return errf(http.StatusTooManyRequests, "too many login attempts; try again later") }
 	var in struct { Email string `json:"email"`; Password string `json:"password"` }
 	if err := decode(w,r,&in); err != nil { return err }
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
