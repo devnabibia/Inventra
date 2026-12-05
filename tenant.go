@@ -56,6 +56,35 @@ func ensureTenantFoundation(db *sql.DB) error {
 			created_at TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_events(tenant_id, id)`,
+		`CREATE TABLE IF NOT EXISTS suppliers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			name TEXT NOT NULL, contact_name TEXT, email TEXT, phone TEXT, address TEXT,
+			tax_number TEXT, notes TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_suppliers_tenant_name ON suppliers(tenant_id,name)`,
+		`CREATE TABLE IF NOT EXISTS purchase_orders (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+			branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+			order_number TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft'
+			CHECK(status IN ('draft','ordered','partially_received','received','cancelled')),
+			notes TEXT, subtotal_cents INTEGER NOT NULL DEFAULT 0 CHECK(subtotal_cents >= 0),
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(tenant_id,order_number)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_purchase_orders_tenant_date ON purchase_orders(tenant_id,created_at)`,
+		`CREATE TABLE IF NOT EXISTS purchase_order_items (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+			product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+			quantity_ordered INTEGER NOT NULL CHECK(quantity_ordered > 0),
+			quantity_received INTEGER NOT NULL DEFAULT 0 CHECK(quantity_received >= 0 AND quantity_received <= quantity_ordered),
+			unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents >= 0)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_po_items_order ON purchase_order_items(tenant_id,purchase_order_id)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
