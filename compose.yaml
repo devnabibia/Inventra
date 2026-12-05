@@ -10,6 +10,7 @@ services:
       APP_ENV: production
       ADDR: ":8080"
       DB_PATH: /data/inventory.db
+      DATABASE_URL: ${DATABASE_URL:-}
       API_KEY: ${API_KEY:?Set API_KEY in your environment before starting Inventra}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
