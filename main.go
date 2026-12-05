@@ -183,6 +183,11 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /stock", wrap(s.listStock))
 	mux.HandleFunc("POST /stock/receive", wrap(s.receiveStock))
+	mux.HandleFunc("POST /stocktakes", s.requireRoles(wrap(s.createStocktake), "owner", "manager"))
+	mux.HandleFunc("GET /stocktakes", wrap(s.listStocktakes))
+	mux.HandleFunc("GET /stocktakes/{id}", wrap(s.getStocktake))
+	mux.HandleFunc("POST /stocktakes/{id}/apply", s.requireRoles(wrap(s.applyStocktake), "owner", "manager"))
+	mux.HandleFunc("POST /stocktakes/{id}/cancel", s.requireRoles(wrap(s.cancelStocktake), "owner", "manager"))
 	mux.HandleFunc("POST /stock/adjust", wrap(s.adjustStock))
 	mux.HandleFunc("POST /stock/transfer", wrap(s.transferStock))
 	mux.HandleFunc("GET /stock/movements", wrap(s.listMovements))
