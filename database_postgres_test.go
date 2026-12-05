@@ -22,6 +22,7 @@ func TestPostgresAPI(t *testing.T) {
 	db := &database{DB: raw, dialect: "postgres"}
 	server := httptest.NewServer(newServerWithDB(db, "").routes())
 	defer server.Close()
+	client := &http.Client{Timeout: 20 * time.Second}
 
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	payload := func(method, path, token, body string) *http.Response {
@@ -30,7 +31,7 @@ func TestPostgresAPI(t *testing.T) {
 		if err != nil { t.Fatal(err) }
 		req.Header.Set("Content-Type", "application/json")
 		if token != "" { req.Header.Set("Authorization", "Bearer "+token) }
-		res, err := http.DefaultClient.Do(req)
+		res, err := client.Do(req)
 		if err != nil { t.Fatal(err) }
 		return res
 	}
@@ -48,38 +49,46 @@ func TestPostgresAPI(t *testing.T) {
 		`{"business_name":"CI Business %s","full_name":"CI Owner","email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix, suffix))
 	read(res, &registered, http.StatusCreated)
 	if registered.Token == "" { t.Fatal("registration returned an empty bearer token") }
+	t.Log("registration passed")
 
 	var branch Branch
 	res = payload(http.MethodPost, "/branches", registered.Token, `{"code":"CI","name":"CI Branch"}`)
 	read(res, &branch, http.StatusCreated)
 	if branch.ID < 1 { t.Fatal("branch insert did not return a generated ID") }
+	t.Log("branch creation passed")
 
 	var product Product
 	res = payload(http.MethodPost, "/products", registered.Token,
 		fmt.Sprintf(`{"sku":"CI-%s","name":"CI Product","unit_price":12.5,"cost_price":7.25,"reorder_level":2}`, suffix))
 	read(res, &product, http.StatusCreated)
 	if product.ID < 1 { t.Fatal("product insert did not return a generated ID") }
+	t.Log("product creation passed")
 
 	res = payload(http.MethodPost, "/stock/receive", registered.Token,
 		fmt.Sprintf(`{"branch_id":%d,"product_id":%d,"quantity":5,"reference":"CI"}`, branch.ID, product.ID))
 	read(res, nil, http.StatusCreated)
+	t.Log("stock receiving passed")
 
 	res = payload(http.MethodPost, "/sales", registered.Token,
 		fmt.Sprintf(`{"branch_id":%d,"items":[{"product_id":%d,"quantity":2}]}`, branch.ID, product.ID))
 	var sale Sale
 	read(res, &sale, http.StatusCreated)
 	if sale.ID < 1 || sale.Total != 25 { t.Fatalf("unexpected sale: %+v", sale) }
+	t.Log("sale creation passed")
 
 	res = payload(http.MethodGet, "/stock", registered.Token, "")
 	var stock []StockOut
 	read(res, &stock, http.StatusOK)
 	if len(stock) != 1 || stock[0].Quantity != 3 { t.Fatalf("unexpected stock after sale: %+v", stock) }
+	t.Log("stock query passed")
 
 	res = payload(http.MethodGet, "/reports/sales-summary?group_by=day", registered.Token, "")
 	var summary SalesSummary
 	read(res, &summary, http.StatusOK)
 	if summary.Totals.Orders != 1 || summary.Totals.Revenue != 25 { t.Fatalf("unexpected sales summary: %+v", summary.Totals) }
+	t.Log("sales report passed")
 
 	res = payload(http.MethodPost, fmt.Sprintf("/sales/%d/void", sale.ID), registered.Token, "")
 	read(res, nil, http.StatusOK)
+	t.Log("sale void passed")
 }
