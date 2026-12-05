@@ -1,4 +1,4 @@
-# Build with the Go version declared by go.mod. modernc.org/sqlite is pure Go.
+# Build with the Go version declared by go.mod. SQLite remains available for local development; production uses PostgreSQL.
 FROM golang:1.26-bookworm AS build
 WORKDIR /src
 
@@ -17,7 +17,7 @@ COPY --from=build /out/inventra /usr/local/bin/inventra
 RUN mkdir -p /data && chown -R inventra:inventra /data
 ENV ADDR=:8080
 ENV DB_PATH=/data/inventory.db
-VOLUME ["/data"]
+# Production deployments should provide DATABASE_URL; SQLite is for local development only.
 EXPOSE 8080
 USER inventra
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
