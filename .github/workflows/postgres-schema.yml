@@ -72,11 +72,12 @@ jobs:
             WHERE n.nspname = 'public'
               AND c.relname IN (
                 'tenants','users','memberships','sessions','branches',
-                'products','stock','stock_movements','sales','sale_items','audit_events'
+                'products','stock','stock_movements','sales','sale_items','audit_events',
+                'cashier_shifts','sale_payments'
               )
               AND c.relrowsecurity;
             IF secured_tables <> 13 THEN
-              RAISE EXCEPTION 'Expected RLS on 13 tables, found %', secured_tables,
+              RAISE EXCEPTION 'Expected RLS on 13 tables, found %', secured_tables;
             END IF;
 
             SELECT count(*) INTO required_constraints
