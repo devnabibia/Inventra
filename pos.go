@@ -106,11 +106,15 @@ func (s *Server) closeCashierShift(w http.ResponseWriter, r *http.Request) error
 	if err := decode(w, r, &in); err != nil { return err }
 	if !validMoney(in.ClosingCount) { return errf(http.StatusUnprocessableEntity, "closing_count must be non-negative") }
 	userID := cashierUserID(r)
-	res, err := s.db.Exec(`UPDATE cashier_shifts SET status = 'closed', closing_count_cents = ?, closed_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'open'`,
-		toCents(in.ClosingCount), ts(time.Now()), id, tenantIDFromRequest(r), userID)
+	err = withTx(s.db, func(tx dbtx) error {
+		res, err := tx.Exec(`UPDATE cashier_shifts SET status = 'closed', closing_count_cents = ?, closed_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'open'`,
+			toCents(in.ClosingCount), ts(time.Now()), id, tenantIDFromRequest(r), userID)
+		if err != nil { return err }
+		n, _ := res.RowsAffected()
+		if n == 0 { return errf(http.StatusConflict, "open cashier shift not found") }
+		return nil
+	})
 	if err != nil { return err }
-	n, _ := res.RowsAffected()
-	if n == 0 { return errf(http.StatusConflict, "open cashier shift not found") }
 	shift, err := scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE id = ? AND tenant_id = ?`, id, tenantIDFromRequest(r)))
 	if err != nil { return err }
 	if err := addShiftTotals(s.db, tenantIDFromRequest(r), shift); err != nil { return err }
