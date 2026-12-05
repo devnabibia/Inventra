@@ -39,7 +39,7 @@ The API listens on `http://localhost:8080` by default.
 |---|---|---|
 | `ADDR` | `:8080` | HTTP listen address |
 | `DB_PATH` | `inventory.db` | SQLite database path |
-| `API_KEY` | empty | When set, require `X-API-Key` on every route except `/health` |
+| `API_KEY` | empty | When set, require `X-API-Key` on inventory routes; `/health` and `/auth/*` are excluded |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
@@ -88,7 +88,7 @@ For protected routes, send the key as `X-API-Key`. Do not commit `.env` or share
 
 | Area | Endpoints |
 |---|---|
-| Health | `GET /health` |
+| Health | `GET /health` |\n| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` |
 | Branches | `POST/GET /branches`, `GET/PATCH /branches/{id}` |
 | Products | `POST/GET /products`, `GET/PATCH/DELETE /products/{id}` |
 | Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements` |
@@ -120,6 +120,22 @@ curl -X POST http://localhost:8080/sales \
   -H "X-API-Key: $API_KEY" \
   -d '{"branch_id":1,"items":[{"product_id":1,"quantity":3}]}'
 ```
+
+## Authentication endpoints
+
+Registration creates a business tenant, an owner membership and a bearer session in one database transaction. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; session tokens are random values and only their SHA-256 hashes are stored in SQLite. Sessions expire after 30 days.
+
+Register:
+
+```bash
+curl -X POST http://localhost:8080/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"business_name":"Nabibia Stores","full_name":"Your Name","email":"you@example.com","password":"use-a-long-unique-password"}'
+```
+
+Login uses `POST /auth/login` with `email` and `password`. The response returns a bearer token. Send it as `Authorization: Bearer <token>` to `GET /auth/me`; revoke it with `POST /auth/logout`. Keep bearer tokens private and use HTTPS outside local development.
+
+**Important limitation:** these endpoints establish accounts and sessions, but the existing inventory handlers have not yet been converted to session-based authorization or tenant-scoped SQL. Inventory routes continue to use the legacy API key. Account registration must not be treated as enabling isolated multi-tenant inventory access.
 
 ## Tenant migration foundation
 
