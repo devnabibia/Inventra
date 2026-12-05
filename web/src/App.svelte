@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { queueSale, queuedSales, removeQueuedSale } from './offline-queue.js';
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
@@ -58,6 +59,8 @@
   let shiftFloat = '0';
   let shiftClosing = '';
   let lastReceipt = null;
+  let pendingOfflineSales = [];
+  let syncingOffline = false;
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
 
   const nav = [
@@ -473,6 +476,39 @@
     finally { busy = false; }
   }
 
+  async function refreshOfflineQueue() {
+    try { pendingOfflineSales = (await queuedSales()).filter(item => Number(item.tenantId) === Number(user?.tenant_id)); }
+    catch (err) { error = 'Offline queue is unavailable in this browser.'; }
+  }
+
+  async function syncOfflineSales() {
+    if (!token || !navigator.onLine || syncingOffline) return;
+    syncingOffline = true;
+    try {
+      await refreshOfflineQueue();
+      for (const item of [...pendingOfflineSales]) {
+        if (Number(item.tenantId) !== Number(user?.tenant_id)) continue;
+        try {
+          await api('/sales', {
+            method: 'POST',
+            headers: { 'Idempotency-Key': item.key },
+            body: JSON.stringify(item.payload)
+          });
+          await removeQueuedSale(item.key);
+        } catch (err) {
+          // Keep the order visible for a cashier/manager to resolve stock or shift conflicts.
+          error = `Offline sale from ${new Date(item.createdAt).toLocaleString()} is still pending: ${err.message}`;
+          break;
+        }
+      }
+      await refreshOfflineQueue();
+      if (pendingOfflineSales.length === 0) {
+        await refreshData();
+        await loadCurrentShift();
+      }
+    } finally { syncingOffline = false; }
+  }
+
   async function loadCurrentShift() {
     try { const result = await api('/pos/shifts/current'); posShift = result?.shift || null; }
     catch (err) { posShift = null; }
@@ -561,7 +597,25 @@
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
-    } catch (err) { error = err.message; }
+    } catch (err) {
+      if (err instanceof TypeError || !navigator.onLine) {
+        const key = crypto.randomUUID();
+        const payload = {
+          branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
+          customer_id: posCustomerId ? Number(posCustomerId) : null,
+          shift_id: posShift.id,
+          items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
+          payments
+        };
+        try {
+          await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
+          await refreshOfflineQueue();
+          posCart = []; posCustomer = ''; posCustomerId = '';
+          notice = 'Connection lost. Sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
+          error = '';
+        } catch (queueError) { error = `Could not save offline sale: ${queueError.message}`; }
+      } else { error = err.message; }
+    }
     finally { busy = false; }
   }
 
@@ -599,7 +653,15 @@
     finally { busy = false; }
   }
 
-  onMount(async () => { if (token) { await loadMemberships(); await refreshData(); await loadCurrentShift(); } });
+  onMount(() => {
+    const onlineHandler = () => syncOfflineSales();
+    window.addEventListener('online', onlineHandler);
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if (token) {
+      loadMemberships().then(refreshData).then(loadCurrentShift).then(refreshOfflineQueue).then(syncOfflineSales);
+    }
+    return () => window.removeEventListener('online', onlineHandler);
+  });
 </script>
 
 <svelte:head>
@@ -799,6 +861,12 @@
             </section>
           {:else}
             <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Expected cash {money(posShift.expected_cash)} · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
+          {/if}
+          {#if pendingOfflineSales.length || syncingOffline}
+            <div class="alert warning">
+              {#if syncingOffline}Synchronising offline sales…{:else}{pendingOfflineSales.length} sale(s) saved on this device and awaiting server confirmation.{/if}
+              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Sync now</button>
+            </div>
           {/if}
           <section class="pos-layout">
             <article class="panel pos-catalogue">
