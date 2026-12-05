@@ -56,7 +56,9 @@ jobs:
             migrations/010_stocktakes.sql \
             migrations/011_customers.sql \
             migrations/012_expenses.sql \
-            migrations/013_sales_returns.sql
+            migrations/013_sales_returns.sql \
+            migrations/014_sale_idempotency.sql \
+            migrations/015_payment_intents.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
@@ -78,11 +80,11 @@ jobs:
               AND c.relname IN (
                 'tenants','users','memberships','sessions','branches',
                 'products','stock','stock_movements','sales','sale_items','audit_events',
-                'cashier_shifts','sale_payments','suppliers','purchase_orders','purchase_order_items','stocktakes','stocktake_items','customers','expenses','sale_returns','sale_return_items'
+                'cashier_shifts','sale_payments','suppliers','purchase_orders','purchase_order_items','stocktakes','stocktake_items','customers','expenses','sale_returns','sale_return_items','sale_idempotency','payment_intents'
               )
               AND c.relrowsecurity;
-            IF secured_tables <> 22 THEN
-              RAISE EXCEPTION 'Expected RLS on 22 tables, found %', secured_tables;
+            IF secured_tables <> 24 THEN
+              RAISE EXCEPTION 'Expected RLS on 24 tables, found %', secured_tables;
             END IF;
 
             SELECT count(*) INTO required_constraints
