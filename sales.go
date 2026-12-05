@@ -181,7 +181,9 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		if in.ShiftID > 0 {
 			userID := cashierUserID(r)
 			var open int
-			if err := tx.QueryRow(`SELECT 1 FROM cashier_shifts WHERE id = ? AND tenant_id = ? AND branch_id = ? AND user_id = ? AND status = 'open'`, in.ShiftID, tenantIDFromRequest(r), in.BranchID, userID).Scan(&open); err != nil {
+			lockClause := ""
+			if databaseDialect(tx) == "postgres" { lockClause = " FOR UPDATE" }
+			if err := tx.QueryRow(`SELECT 1 FROM cashier_shifts WHERE id = ? AND tenant_id = ? AND branch_id = ? AND user_id = ? AND status = 'open'`+lockClause, in.ShiftID, tenantIDFromRequest(r), in.BranchID, userID).Scan(&open); err != nil {
 				if errors.Is(err, sql.ErrNoRows) { return errf(http.StatusConflict, "cashier shift is not open for this branch and user") }
 				return err
 			}
