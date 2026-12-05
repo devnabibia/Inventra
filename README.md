@@ -135,17 +135,17 @@ curl -X POST http://localhost:8080/auth/register \
 
 Login uses `POST /auth/login` with `email` and `password`. The response returns a bearer token. Send it as `Authorization: Bearer <token>` to `GET /auth/me`; revoke it with `POST /auth/logout`. Keep bearer tokens private and use HTTPS outside local development.
 
-**Important limitation:** these endpoints establish accounts and sessions, but the existing inventory handlers have not yet been converted to session-based authorization or tenant-scoped SQL. Inventory routes continue to use the legacy API key. Account registration must not be treated as enabling isolated multi-tenant inventory access.
+Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. The legacy API key remains available for the original default tenant during migration; treat it as a powerful default-tenant credential and do not distribute it to normal business users.
 
-## Tenant migration foundation
+## Tenant isolation and roles
 
-On startup, TouchIn now creates the tenant, user, membership and session tables, adds a `tenant_id` column to the existing inventory tables, and assigns existing records to a `default` business. This migration is additive and safe to run repeatedly; it preserves existing row IDs and inventory data.
+On startup, TouchIn creates tenant, user, membership and session tables, adds `tenant_id` columns to the existing inventory tables, and assigns pre-existing rows to the `default` tenant. The migration is additive and repeatable.
 
-This is a migration foundation only. The current HTTP handlers still use the legacy shared API-key model and do not yet authenticate users or scope every query by tenant. Do not create additional business accounts or expose the API as a multi-tenant SaaS until tenant-aware authorization is implemented and cross-tenant isolation tests pass.
+Bearer-authenticated inventory requests are scoped to the user's business. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins. Owner and manager memberships can manage branches and products. Staff memberships can perform operational stock actions; read access is available to all authenticated roles.
 
-## Important production note
+The original global uniqueness constraints on branch codes and product SKUs are retained for compatibility. This means two different businesses cannot yet reuse the same branch code or SKU, even though their records are isolated.
 
-The current API is still a single-tenant API protected by one shared API key. Before onboarding multiple independent businesses, it needs tenant isolation, user authentication, role-based permissions, database migrations and per-tenant data access controls. Do not expose an unconfigured instance publicly with business data.
+For production, configure a strong legacy `API_KEY` only if default-tenant compatibility is required. That key grants access to the default tenant and should be treated like an administrator credential. Use HTTPS, keep session tokens private, and do not expose an instance with an empty API key outside local development.
 
 ## Quality checks
 
