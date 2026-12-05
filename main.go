@@ -324,6 +324,9 @@ func main() {
 	if err := validateRuntimeConfig(os.Getenv("APP_ENV"), apiKey); err != nil {
 		log.Fatal(err)
 	}
+	if err := validateProductionDatabase(os.Getenv("APP_ENV"), os.Getenv("DATABASE_URL")); err != nil {
+		log.Fatal(err)
+	}
 	db, err := openRuntimeDB(getenv("DB_PATH", "inventory.db"))
 	if err != nil {
 		log.Fatalf("open database: %v", err)
