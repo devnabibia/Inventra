@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"strings"
 )
 
 type SaleItem struct {
@@ -15,14 +16,21 @@ type SaleItem struct {
 	UnitCost  float64 `json:"unit_cost"`  // cost snapshot, used for profit reporting
 }
 
+type SalePayment struct {
+	Method string `json:"method"`
+	Amount float64 `json:"amount"`
+	Reference *string `json:"reference,omitempty"`
+}
+
 type Sale struct {
-	ID        int64      `json:"id"`
-	BranchID  int64      `json:"branch_id"`
-	Customer  *string    `json:"customer"`
-	Status    string     `json:"status"` // completed | voided
-	Total     float64    `json:"total"`
-	CreatedAt string     `json:"created_at"`
-	Items     []SaleItem `json:"items"`
+	ID int64 `json:"id"`
+	BranchID int64 `json:"branch_id"`
+	Customer *string `json:"customer"`
+	Status string `json:"status"`
+	Total float64 `json:"total"`
+	CreatedAt string `json:"created_at"`
+	Items []SaleItem `json:"items"`
+	Payments []SalePayment `json:"payments"`
 }
 
 const saleCols = `id, branch_id, customer, status, total_cents, created_at`
@@ -33,6 +41,7 @@ func scanSale(sc scanner) (*Sale, error) {
 	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.Status, &total, &s.CreatedAt)
 	s.Total = money(total)
 	s.Items = []SaleItem{}
+	s.Payments = []SalePayment{}
 	return &s, err
 }
 
@@ -68,6 +77,24 @@ func loadItems(q dbtx, tenantID int64, sales []*Sale) error {
 	return nil
 }
 
+func loadPayments(q dbtx, tenantID int64, sales []*Sale) error {
+	if len(sales) == 0 { return nil }
+	byID := make(map[int64]*Sale, len(sales))
+	args := make([]any, 0, len(sales))
+	for _, sale := range sales { byID[sale.ID] = sale; args = append(args, sale.ID) }
+	type paymentRow struct { saleID int64; payment SalePayment }
+	rows, err := queryAll(q, func(r *sql.Rows) (paymentRow, error) {
+		var x paymentRow
+		var amount int64
+		err := r.Scan(&x.saleID, &x.payment.Method, &amount, &x.payment.Reference)
+		x.payment.Amount = money(amount)
+		return x, err
+	}, `SELECT sale_id, method, amount_cents, reference FROM sale_payments WHERE tenant_id = ? AND sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, append([]any{tenantID}, args...)...)
+	if err != nil { return err }
+	for _, row := range rows { byID[row.saleID].Payments = append(byID[row.saleID].Payments, row.payment) }
+	return nil
+}
+
 func getSale(q dbtx, id, tenantID int64) (*Sale, error) {
 	s, err := scanSale(q.QueryRow(`SELECT `+saleCols+` FROM sales WHERE id = ? AND tenant_id = ?`, id, tenantID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -76,7 +103,8 @@ func getSale(q dbtx, id, tenantID int64) (*Sale, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s, loadItems(q, tenantID, []*Sale{s})
+	if err := loadItems(q, tenantID, []*Sale{s}); err != nil { return nil, err }
+	return s, loadPayments(q, tenantID, []*Sale{s})
 }
 
 func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
@@ -87,6 +115,8 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 			ProductID int64 `json:"product_id"`
 			Quantity  int64 `json:"quantity"`
 		} `json:"items"`
+		Payments []struct { Method string `json:"method"`; Amount float64 `json:"amount"`; Reference *string `json:"reference"` } `json:"payments"`
+		ShiftID int64 `json:"shift_id"`
 	}
 	if err := decode(w, r, &in); err != nil {
 		return err
@@ -135,7 +165,32 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 			total += n * p.unitCents
 		}
 		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ? AND tenant_id = ?`, total, saleID, tenantIDFromRequest(r))
-		return err
+		if err != nil { return err }
+		payments := in.Payments
+		if len(payments) == 0 { payments = []struct { Method string `json:"method"`; Amount float64 `json:"amount"`; Reference *string `json:"reference"` }{{Method:"cash", Amount:money(total)}} }
+		var paid int64
+		for _, payment := range payments {
+			method := strings.ToLower(strings.TrimSpace(payment.Method))
+			if method != "cash" && method != "mpesa" && method != "card" { return errf(http.StatusUnprocessableEntity, "payment method must be cash, mpesa or card") }
+			if !validMoney(payment.Amount) || toCents(payment.Amount) <= 0 { return errf(http.StatusUnprocessableEntity, "payment amount must be greater than zero") }
+			if payment.Reference != nil && len(strings.TrimSpace(*payment.Reference)) > 120 { return errf(http.StatusUnprocessableEntity, "payment reference must be at most 120 characters") }
+			paid += toCents(payment.Amount)
+		}
+		if paid != total { return errf(http.StatusUnprocessableEntity, "payment amounts must add up exactly to the sale total") }
+		var shiftValue any
+		if in.ShiftID > 0 {
+			userID := cashierUserID(r)
+			var open int
+			if err := tx.QueryRow(`SELECT 1 FROM cashier_shifts WHERE id = ? AND tenant_id = ? AND branch_id = ? AND user_id = ? AND status = 'open'`, in.ShiftID, tenantIDFromRequest(r), in.BranchID, userID).Scan(&open); err != nil {
+				if errors.Is(err, sql.ErrNoRows) { return errf(http.StatusConflict, "cashier shift is not open for this branch and user") }
+				return err
+			}
+			shiftValue = in.ShiftID
+		}
+		for _, payment := range payments {
+			if _, err := tx.Exec(`INSERT INTO sale_payments(tenant_id, sale_id, cashier_shift_id, method, amount_cents, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantIDFromRequest(r), saleID, shiftValue, strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference, ts(time.Now())); err != nil { return err }
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -169,9 +224,8 @@ func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := loadItems(s.db, tenantIDFromRequest(r), sales); err != nil {
-		return err
-	}
+	if err := loadItems(s.db, tenantIDFromRequest(r), sales); err != nil { return err }
+	if err := loadPayments(s.db, tenantIDFromRequest(r), sales); err != nil { return err }
 	return writeJSON(w, http.StatusOK, sales)
 }
 
