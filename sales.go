@@ -218,7 +218,7 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	sale, err := getSale(s.db, id)
+	sale, err := getSale(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
