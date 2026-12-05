@@ -17,6 +17,10 @@
   let branches = [];
   let products = [];
   let suppliers = [];
+  let customers = [];
+  let customerForm = { name: '', phone: '', email: '', address: '', tax_number: '', notes: '' };
+  let customerSales = [];
+  let activeCustomer = null;
   let purchaseOrders = [];
   let stocktakes = [];
   let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
@@ -38,6 +42,7 @@
   let saleForm = { branch_id: '', product_id: '', quantity: 1, customer: '' };
   let posBranchId = '';
   let posCustomer = '';
+  let posCustomerId = '';
   let posBarcode = '';
   let posCart = [];
   let posPayments = [{ method: 'cash', amount: '', reference: '' }];
@@ -53,6 +58,7 @@
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
     { id: 'purchasing', label: 'Purchasing', icon: '▤' },
+    { id: 'customers', label: 'Customers', icon: '♙' },
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'sales', label: 'Sales', icon: '↗' },
@@ -140,10 +146,11 @@
     loading = true;
     error = '';
     try {
-      const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows] = await Promise.all([
-        api('/branches'), api('/products?limit=100'), api('/stock?limit=500'),
+      const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows, customerRows] = await Promise.all([
+        api('/branches'), api('/products?limit=500'), api('/stock?limit=500'),
         api('/sales?limit=10'), api('/reports/sales-summary?group_by=day'),
-        api('/reports/low-stock'), api('/reports/top-products?by=revenue&limit=5')
+        api('/reports/low-stock'), api('/reports/top-products?by=revenue&limit=5'),
+        api('/customers?limit=100')
       ]);
       branches = branchRows || [];
       products = productRows || [];
@@ -152,6 +159,7 @@
       summary = salesSummary || summary;
       lowStock = lowRows || [];
       topProducts = topRows || [];
+      customers = customerRows || [];
       if (!stockForm.branch_id && branches.length) stockForm.branch_id = String(branches[0].id);
       if (!stockForm.product_id && products.length) stockForm.product_id = String(products[0].id);
       if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
@@ -341,6 +349,23 @@
     finally { busy = false; }
   }
 
+  async function createCustomer(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/customers', { method: 'POST', body: JSON.stringify(customerForm) });
+      customerForm = { name: '', phone: '', email: '', address: '', tax_number: '', notes: '' };
+      notice = 'Customer profile created.';
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function loadCustomerSales(customer) {
+    activeCustomer = customer; customerSales = []; error = '';
+    try { customerSales = await api(`/customers/${customer.id}/sales?limit=100`) || []; }
+    catch (err) { error = err.message; }
+  }
+
   async function createSale(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
@@ -432,6 +457,7 @@
     try {
       const sale = await api('/sales', { method: 'POST', body: JSON.stringify({
         branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
+        customer_id: posCustomerId ? Number(posCustomerId) : null,
         shift_id: posShift.id,
         items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
         payments
@@ -669,7 +695,7 @@
             </article>
             <article class="panel pos-checkout">
               <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => posCart = []} disabled={!posCart.length}>Clear cart</button></div>
-              <label class="pos-customer">Customer (optional)<input bind:value={posCustomer} placeholder="Walk-in customer" /></label>
+              <label class="pos-customer">Customer profile (optional)<select bind:value={posCustomerId}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
               {#if posCart.length}
                 <div class="cart-lines">
                   {#each posCart as line}
@@ -696,6 +722,39 @@
               {#each lastReceipt.receiptLines as line}<div class="receipt-line"><span>{line.name} × {line.quantity}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
               <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
               <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
+            </section>
+          {/if}
+        {:else if view === 'customers'}
+          <div class="page-heading"><div><span class="eyebrow">CUSTOMER RELATIONSHIPS</span><h1>Customers</h1><p>Keep customer details, purchase history and lifetime sales in one place.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh customers</button></div>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Add customer</h3><p>Create a profile for repeat customers and business accounts.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createCustomer}>
+                  <label>Customer name<input bind:value={customerForm.name} required maxlength="120" placeholder="Full name or business" /></label>
+                  <div class="field-row"><label>Phone<input bind:value={customerForm.phone} placeholder="+254…" /></label><label>Email<input type="email" bind:value={customerForm.email} placeholder="customer@example.com" /></label></div>
+                  <label>Address<input bind:value={customerForm.address} placeholder="Town / address" /></label>
+                  <label>KRA PIN / Tax number<input bind:value={customerForm.tax_number} placeholder="Optional tax number" /></label>
+                  <label>Notes<textarea bind:value={customerForm.notes} rows="2" placeholder="Customer preferences or notes"></textarea></label>
+                  <button class="btn primary" disabled={busy}>Save customer →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can create customer profiles.</p>{/if}
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Customer directory</h3><p>{customers.length} customer profiles</p></div></div>
+              {#if customers.length}
+                <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Contact</th><th class="right">Sales</th><th class="right">Lifetime spend</th><th></th></tr></thead><tbody>
+                  {#each customers as customer}<tr><td class="strong">{customer.name}<small class="sub-cell">{customer.tax_number || 'Customer'}</small></td><td>{customer.phone || '—'}<small class="sub-cell">{customer.email || ''}</small></td><td class="right">{customer.sales_count}</td><td class="right strong">{money(customer.total_spent)}</td><td><button class="text-button" onclick={() => loadCustomerSales(customer)}>History</button></td></tr>{/each}
+                </tbody></table></div>
+              {:else}<div class="empty-state small"><strong>No customers yet</strong><p>Add a customer profile to begin tracking repeat business.</p></div>{/if}
+            </article>
+          </section>
+          {#if activeCustomer}
+            <section class="panel">
+              <div class="panel-heading"><div><h3>{activeCustomer.name} · Purchase history</h3><p>{customerSales.length} transactions associated with this customer.</p></div><button class="text-button" onclick={() => { activeCustomer = null; customerSales = []; }}>Close</button></div>
+              {#if customerSales.length}
+                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Date</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each customerSales as sale}<tr><td class="strong">#{sale.id}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class="status-pill">{sale.status}</span></td></tr>{/each}</tbody></table></div>
+              {:else}<div class="empty-state small"><strong>No linked purchases</strong><p>Sales made using this customer profile will appear here.</p></div>{/if}
             </section>
           {/if}
         {:else if view === 'sales'}
