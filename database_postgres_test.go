@@ -191,6 +191,10 @@ func TestPostgresAPI(t *testing.T) {
 	res = payload(http.MethodGet, fmt.Sprintf("/sales/%d/returns", customerSale.ID), registered.Token, "")
 	read(res, &returns, http.StatusOK)
 	if len(returns) != 1 { t.Fatalf("return history failed: %+v", returns) }
+	var returnFinance map[string]any
+	res = payload(http.MethodGet, "/reports/financial-summary", registered.Token, "")
+	read(res, &returnFinance, http.StatusOK)
+	if returnFinance["refunds"].(float64) != 12.5 { t.Fatalf("financial summary omitted return: %+v", returnFinance) }
 	t.Log("partial sales return and refund workflow passed")
 
 	var loggedIn struct { Token string `json:"token"` }
