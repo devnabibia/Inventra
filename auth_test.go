@@ -310,7 +310,7 @@ func TestOwnerManagesTeamAndSessionsStayInSelectedTenant(t *testing.T) {
 	}
 
 	ownerToken, owner := register("team-owner@example.test", "Team Owner")
-	otherToken, other := register("team-user@example.test", "Personal Business")
+	_, other := register("team-user@example.test", "Personal Business")
 
 	add := authRequest(t, handler, "POST", "/team/members", map[string]string{
 		"email": "TEAM-USER@example.test", "role": "staff",
