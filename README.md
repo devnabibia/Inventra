@@ -39,7 +39,7 @@ The API listens on `http://localhost:8080` by default.
 |---|---|---|
 | `ADDR` | `:8080` | HTTP listen address |
 | `DB_PATH` | `inventory.db` | SQLite database path |
-| `API_KEY` | empty | When set, require `X-API-Key` on inventory routes; `/health` and `/auth/*` are excluded |
+| `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests; `/health` and `/auth/*` do not require this key |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
@@ -82,7 +82,7 @@ Check service health:
 curl http://localhost:8080/health
 ```
 
-For protected routes, send the key as `X-API-Key`. Do not commit `.env` or share the key in screenshots, logs or source control.
+For legacy default-tenant requests, send the key as `X-API-Key`. For business accounts, send `Authorization: Bearer <token>`. Do not commit `.env` or share credentials in screenshots, logs or source control.
 
 ## API overview
 
@@ -141,11 +141,11 @@ Inventory endpoints accept the bearer token returned by registration or login. T
 
 On startup, TouchIn creates tenant, user, membership and session tables, adds `tenant_id` columns to the existing inventory tables, and assigns pre-existing rows to the `default` tenant. The migration is additive and repeatable.
 
-Bearer-authenticated inventory requests are scoped to the user's business. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins. Owner and manager memberships can manage branches and products. Staff memberships can perform operational stock actions; read access is available to all authenticated roles.
+Bearer-authenticated inventory requests are scoped to the user's business. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins. Owner and manager memberships can manage branches and products. Staff memberships can perform stock operations and sales actions; read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
 
 The original global uniqueness constraints on branch codes and product SKUs are retained for compatibility. This means two different businesses cannot yet reuse the same branch code or SKU, even though their records are isolated.
 
-For production, configure a strong legacy `API_KEY` only if default-tenant compatibility is required. That key grants access to the default tenant and should be treated like an administrator credential. Use HTTPS, keep session tokens private, and do not expose an instance with an empty API key outside local development.
+For production, configure a strong `API_KEY` as required by the current runtime configuration. That key grants access to the default tenant and should be treated like an administrator credential. Business users should use their own bearer sessions. Use HTTPS, keep session tokens private, and never expose an instance with an empty API key outside local development.
 
 ## Quality checks
 
