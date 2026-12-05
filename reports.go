@@ -44,9 +44,13 @@ func (s *Server) salesSummary(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	format := "%Y-%m-%d"
+	if s.db.dialect == "postgres" { format = "YYYY-MM-DD" }
 	if groupBy == "month" {
 		format = "%Y-%m"
+		if s.db.dialect == "postgres" { format = "YYYY-MM" }
 	}
+	periodExpr := "strftime(?, s.created_at)"
+	if s.db.dialect == "postgres" { periodExpr = "to_char(s.created_at::timestamp, ?)" }
 	var wh where
 	wh.add("s.tenant_id = ? AND si.tenant_id = ?", tenantIDFromRequest(r), tenantIDFromRequest(r))
 	wh.add("s.status = 'completed'")
@@ -63,7 +67,7 @@ func (s *Server) salesSummary(w http.ResponseWriter, r *http.Request) error {
 		revTotal += rev
 		cogsTotal += cogs
 		return x, err
-	}, `SELECT strftime(?, s.created_at) AS period, COUNT(DISTINCT s.id), `+unitsExpr+`, `+revExpr+`, `+cogsExpr+`
+	}, `SELECT `+periodExpr+` AS period, COUNT(DISTINCT s.id), `+unitsExpr+`, `+revExpr+`, `+cogsExpr+`
 		FROM sales s JOIN sale_items si ON si.sale_id = s.id`+wh.sql()+`
 		GROUP BY period ORDER BY period`, append([]any{format}, wh.args...)...)
 	if err != nil {
