@@ -210,6 +210,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /expenses", wrap(s.listExpenses))
 	mux.HandleFunc("POST /expenses/{id}/void", s.requireRoles(wrap(s.voidExpense), "owner", "manager"))
 	mux.HandleFunc("GET /reports/financial-summary", wrap(s.financialSummary))
+	mux.HandleFunc("GET /exports/sales.csv", wrap(s.exportSalesCSV))
+	mux.HandleFunc("GET /exports/stock.csv", wrap(s.exportStockCSV))
+	mux.HandleFunc("GET /exports/expenses.csv", wrap(s.exportExpensesCSV))
 
 	mux.HandleFunc("GET /reports/sales-summary", wrap(s.salesSummary))
 	mux.HandleFunc("GET /reports/top-products", wrap(s.topProducts))
