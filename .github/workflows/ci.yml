@@ -1,0 +1,29 @@
+name: Go CI
+
+on:
+  push:
+    branches: [master, main, "build/**"]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download dependencies
+        run: go mod download
+      - name: Run tests
+        run: go test -race -cover ./...
+      - name: Build API
+        run: CGO_ENABLED=0 go build -trimpath ./...

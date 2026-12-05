@@ -6,38 +6,49 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"strings"
 )
 
 type SaleItem struct {
+	ID int64 `json:"id"`
 	ProductID int64   `json:"product_id"`
 	Quantity  int64   `json:"quantity"`
 	UnitPrice float64 `json:"unit_price"` // price snapshot at time of sale
 	UnitCost  float64 `json:"unit_cost"`  // cost snapshot, used for profit reporting
 }
 
-type Sale struct {
-	ID        int64      `json:"id"`
-	BranchID  int64      `json:"branch_id"`
-	Customer  *string    `json:"customer"`
-	Status    string     `json:"status"` // completed | voided
-	Total     float64    `json:"total"`
-	CreatedAt string     `json:"created_at"`
-	Items     []SaleItem `json:"items"`
+type SalePayment struct {
+	Method string `json:"method"`
+	Amount float64 `json:"amount"`
+	Reference *string `json:"reference,omitempty"`
 }
 
-const saleCols = `id, branch_id, customer, status, total_cents, created_at`
+type Sale struct {
+	ID int64 `json:"id"`
+	BranchID int64 `json:"branch_id"`
+	Customer *string `json:"customer"`
+	CustomerID *int64 `json:"customer_id"`
+	Status string `json:"status"`
+	Total float64 `json:"total"`
+	CreatedAt string `json:"created_at"`
+	Items []SaleItem `json:"items"`
+	Payments []SalePayment `json:"payments"`
+}
+
+const saleCols = `id, branch_id, customer, customer_id, status, total_cents, created_at`
 
 func scanSale(sc scanner) (*Sale, error) {
 	var s Sale
 	var total int64
-	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.Status, &total, &s.CreatedAt)
+	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.CustomerID, &s.Status, &total, &s.CreatedAt)
 	s.Total = money(total)
 	s.Items = []SaleItem{}
+	s.Payments = []SalePayment{}
 	return &s, err
 }
 
 // loadItems attaches line items to the given sales with a single query.
-func loadItems(q dbtx, sales []*Sale) error {
+func loadItems(q dbtx, tenantID int64, sales []*Sale) error {
 	if len(sales) == 0 {
 		return nil
 	}
@@ -54,11 +65,11 @@ func loadItems(q dbtx, sales []*Sale) error {
 	rows, err := queryAll(q, func(r *sql.Rows) (row, error) {
 		var x row
 		var price, cost int64
-		err := r.Scan(&x.saleID, &x.item.ProductID, &x.item.Quantity, &price, &cost)
+		err := r.Scan(&x.item.ID, &x.saleID, &x.item.ProductID, &x.item.Quantity, &price, &cost)
 		x.item.UnitPrice, x.item.UnitCost = money(price), money(cost)
 		return x, err
-	}, `SELECT sale_id, product_id, quantity, unit_price_cents, unit_cost_cents
-		FROM sale_items WHERE sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, args...)
+	}, `SELECT id, sale_id, product_id, quantity, unit_price_cents, unit_cost_cents
+		FROM sale_items WHERE tenant_id = ? AND sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, append([]any{tenantID}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -68,28 +79,64 @@ func loadItems(q dbtx, sales []*Sale) error {
 	return nil
 }
 
-func getSale(q dbtx, id int64) (*Sale, error) {
-	s, err := scanSale(q.QueryRow(`SELECT `+saleCols+` FROM sales WHERE id = ?`, id))
+func loadPayments(q dbtx, tenantID int64, sales []*Sale) error {
+	if len(sales) == 0 { return nil }
+	byID := make(map[int64]*Sale, len(sales))
+	args := make([]any, 0, len(sales))
+	for _, sale := range sales { byID[sale.ID] = sale; args = append(args, sale.ID) }
+	type paymentRow struct { saleID int64; payment SalePayment }
+	rows, err := queryAll(q, func(r *sql.Rows) (paymentRow, error) {
+		var x paymentRow
+		var amount int64
+		err := r.Scan(&x.saleID, &x.payment.Method, &amount, &x.payment.Reference)
+		x.payment.Amount = money(amount)
+		return x, err
+	}, `SELECT sale_id, method, amount_cents, reference FROM sale_payments WHERE tenant_id = ? AND sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, append([]any{tenantID}, args...)...)
+	if err != nil { return err }
+	for _, row := range rows { byID[row.saleID].Payments = append(byID[row.saleID].Payments, row.payment) }
+	return nil
+}
+
+func getSale(q dbtx, id, tenantID int64) (*Sale, error) {
+	s, err := scanSale(q.QueryRow(`SELECT `+saleCols+` FROM sales WHERE id = ? AND tenant_id = ?`, id, tenantID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusNotFound, "sale %d not found", id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s, loadItems(q, []*Sale{s})
+	if err := loadItems(q, tenantID, []*Sale{s}); err != nil { return nil, err }
+	return s, loadPayments(q, tenantID, []*Sale{s})
 }
 
 func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		BranchID int64   `json:"branch_id"`
 		Customer *string `json:"customer"`
+		CustomerID *int64 `json:"customer_id"`
 		Items    []struct {
 			ProductID int64 `json:"product_id"`
 			Quantity  int64 `json:"quantity"`
 		} `json:"items"`
+		Payments []struct { Method string `json:"method"`; Amount float64 `json:"amount"`; Reference *string `json:"reference"` } `json:"payments"`
+		ShiftID int64 `json:"shift_id"`
 	}
 	if err := decode(w, r, &in); err != nil {
 		return err
+	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(idempotencyKey) > 128 {
+		return errf(http.StatusUnprocessableEntity, "Idempotency-Key must be at most 128 characters")
+	}
+	if idempotencyKey != "" {
+		var existingID int64
+		err := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID)
+		if err == nil {
+			existing, getErr := getSale(s.db, existingID, tenantIDFromRequest(r))
+			if getErr != nil { return getErr }
+			return writeJSON(w, http.StatusOK, existing)
+		}
+		if !errors.Is(err, sql.ErrNoRows) { return err }
 	}
 	if len(in.Items) == 0 {
 		return errf(http.StatusUnprocessableEntity, "items must contain at least one line")
@@ -109,44 +156,97 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 
 	var saleID int64
 	// Everything happens in one transaction: if any line lacks stock, nothing is saved.
-	err := withTx(s.db, func(tx *sql.Tx) error {
-		if _, err := activeBranch(tx, in.BranchID); err != nil {
+	err := withTx(s.db, func(tx dbtx) error {
+		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`INSERT INTO sales(branch_id, customer, created_at) VALUES (?, ?, ?)`,
-			in.BranchID, in.Customer, ts(time.Now()))
-		if err != nil {
-			return err
+		var customerID any
+		if in.CustomerID != nil {
+			if *in.CustomerID < 1 { return errf(http.StatusUnprocessableEntity, "customer_id must be positive") }
+			customer, err := getCustomer(tx, *in.CustomerID, tenantIDFromRequest(r))
+			if err != nil { return err }
+			if !customer.IsActive { return errf(http.StatusConflict, "customer is inactive") }
+			in.Customer = &customer.Name
+			customerID = *in.CustomerID
 		}
-		saleID, _ = res.LastInsertId()
+		newSaleID, err := insertID(tx, databaseDialect(tx), `INSERT INTO sales(branch_id, customer, customer_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?)`,
+			in.BranchID, in.Customer, customerID, ts(time.Now()), tenantIDFromRequest(r))
+		if err != nil { return err }
+		saleID = newSaleID
 
 		var total int64
 		for _, pid := range order {
 			n := qty[pid]
-			p, err := activeProduct(tx, pid)
+			p, err := activeProduct(tx, pid, tenantIDFromRequest(r))
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO sale_items(sale_id, product_id, quantity, unit_price_cents, unit_cost_cents)
-				VALUES (?, ?, ?, ?, ?)`, saleID, pid, n, p.unitCents, p.costCents); err != nil {
+			if _, err := tx.Exec(`INSERT INTO sale_items(sale_id, product_id, quantity, unit_price_cents, unit_cost_cents, tenant_id)
+				VALUES (?, ?, ?, ?, ?, ?)`, saleID, pid, n, p.unitCents, p.costCents, tenantIDFromRequest(r)); err != nil {
 				return err
 			}
-			if _, err := changeStock(tx, in.BranchID, pid, -n, "sale", fmt.Sprintf("SALE-%d", saleID), nil); err != nil {
+			if _, err := changeStock(tx, tenantIDFromRequest(r), in.BranchID, pid, -n, "sale", fmt.Sprintf("SALE-%d", saleID), nil); err != nil {
 				return err
 			}
 			total += n * p.unitCents
 		}
-		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ?`, total, saleID)
-		return err
+		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ? AND tenant_id = ?`, total, saleID, tenantIDFromRequest(r))
+		if err != nil { return err }
+		payments := in.Payments
+		if len(payments) == 0 { payments = []struct { Method string `json:"method"`; Amount float64 `json:"amount"`; Reference *string `json:"reference"` }{{Method:"cash", Amount:money(total)}} }
+		var paid int64
+		for _, payment := range payments {
+			method := strings.ToLower(strings.TrimSpace(payment.Method))
+			if method != "cash" && method != "mpesa" && method != "card" { return errf(http.StatusUnprocessableEntity, "payment method must be cash, mpesa or card") }
+			if !validMoney(payment.Amount) || toCents(payment.Amount) <= 0 { return errf(http.StatusUnprocessableEntity, "payment amount must be greater than zero") }
+			if payment.Reference != nil && len(strings.TrimSpace(*payment.Reference)) > 120 { return errf(http.StatusUnprocessableEntity, "payment reference must be at most 120 characters") }
+			paid += toCents(payment.Amount)
+		}
+		if paid != total { return errf(http.StatusUnprocessableEntity, "payment amounts must add up exactly to the sale total") }
+		var shiftValue any
+		if in.ShiftID > 0 {
+			userID := cashierUserID(r)
+			var open int
+			lockClause := ""
+			if databaseDialect(tx) == "postgres" { lockClause = " FOR UPDATE" }
+			if err := tx.QueryRow(`SELECT 1 FROM cashier_shifts WHERE id = ? AND tenant_id = ? AND branch_id = ? AND user_id = ? AND status = 'open'`+lockClause, in.ShiftID, tenantIDFromRequest(r), in.BranchID, userID).Scan(&open); err != nil {
+				if errors.Is(err, sql.ErrNoRows) { return errf(http.StatusConflict, "cashier shift is not open for this branch and user") }
+				return err
+			}
+			shiftValue = in.ShiftID
+		}
+		for _, payment := range payments {
+			if err := consumePaymentIntent(tx, tenantIDFromRequest(r), saleID,
+				strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO sale_payments(tenant_id, sale_id, cashier_shift_id, method, amount_cents, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantIDFromRequest(r), saleID, shiftValue, strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference, ts(time.Now())); err != nil { return err }
+		}
+		if idempotencyKey != "" {
+			if _, err := tx.Exec(`INSERT INTO sale_idempotency(tenant_id,idempotency_key,sale_id,created_at) VALUES (?,?,?,?)`, tenantIDFromRequest(r), idempotencyKey, saleID, ts(time.Now())); err != nil { return err }
+		}
+		return nil
 	})
 	if err != nil {
+		// A concurrent retry may win the unique idempotency key after our
+		// transaction began. Return that committed sale instead of duplicating it.
+		if idempotencyKey != "" {
+			var existingID int64
+			if lookupErr := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID); lookupErr == nil {
+				existing, getErr := getSale(s.db, existingID, tenantIDFromRequest(r))
+				if getErr != nil { return getErr }
+				return writeJSON(w, http.StatusOK, existing)
+			}
+		}
 		return err
 	}
-	sale, err := getSale(s.db, saleID)
+	sale, err := getSale(s.db, saleID, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusCreated, sale)
+	status := http.StatusCreated
+	if idempotencyKey != "" { status = http.StatusCreated }
+	return writeJSON(w, status, sale)
 }
 
 func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
@@ -159,6 +259,7 @@ func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	wh.optID("branch_id", branchID)
 	if status != "" {
 		wh.add("status = ?", status)
@@ -170,9 +271,8 @@ func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := loadItems(s.db, sales); err != nil {
-		return err
-	}
+	if err := loadItems(s.db, tenantIDFromRequest(r), sales); err != nil { return err }
+	if err := loadPayments(s.db, tenantIDFromRequest(r), sales); err != nil { return err }
 	return writeJSON(w, http.StatusOK, sales)
 }
 
@@ -181,7 +281,7 @@ func (s *Server) getSaleH(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	sale, err := getSale(s.db, id)
+	sale, err := getSale(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -194,13 +294,17 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = withTx(s.db, func(tx *sql.Tx) error {
-		sale, err := getSale(tx, id)
+	err = withTx(s.db, func(tx dbtx) error {
+		if err := lockSaleForUpdate(tx, databaseDialect(tx), id, tenantIDFromRequest(r)); err != nil { return err }
+		sale, err := getSale(tx, id, tenantIDFromRequest(r))
 		if err != nil {
 			return err
 		}
+		var returnCount int64
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sale_returns WHERE tenant_id=? AND sale_id=?`, tenantIDFromRequest(r), id).Scan(&returnCount); err != nil { return err }
+		if returnCount > 0 { return errf(http.StatusConflict, "a sale with recorded returns cannot be voided; return the remaining items separately") }
 		// The status guard makes a double-void impossible even under concurrency.
-		res, err := tx.Exec(`UPDATE sales SET status = 'voided' WHERE id = ? AND status = 'completed'`, id)
+		res, err := tx.Exec(`UPDATE sales SET status = 'voided' WHERE id = ? AND tenant_id = ? AND status = 'completed'`, id, tenantIDFromRequest(r))
 		if err != nil {
 			return err
 		}
@@ -208,7 +312,7 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 			return errf(http.StatusConflict, "sale %d is already voided", id)
 		}
 		for _, it := range sale.Items {
-			if _, err := changeStock(tx, sale.BranchID, it.ProductID, it.Quantity, "void", fmt.Sprintf("SALE-%d", id), nil); err != nil {
+			if _, err := changeStock(tx, tenantIDFromRequest(r), sale.BranchID, it.ProductID, it.Quantity, "void", fmt.Sprintf("SALE-%d", id), nil); err != nil {
 				return err
 			}
 		}
@@ -217,7 +321,7 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	sale, err := getSale(s.db, id)
+	sale, err := getSale(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}

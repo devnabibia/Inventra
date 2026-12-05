@@ -1,0 +1,26 @@
+# Local databases and generated binaries
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.exe
+*.out
+coverage.out
+coverage.html
+
+# Go tooling
+/vendor/
+/bin/
+
+# Local environment and editor files
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+
+# Svelte/Vite frontend
+node_modules/
+dist/

@@ -238,3 +238,87 @@ func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+
+func TestProductionRequiresStrongAPIKey(t *testing.T) {
+	if err := validateRuntimeConfig("production", ""); err == nil {
+		t.Fatal("production accepted an empty API key")
+	}
+	if err := validateRuntimeConfig("production", "short"); err == nil {
+		t.Fatal("production accepted a short API key")
+	}
+	if err := validateRuntimeConfig("production", "0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatalf("valid production key rejected: %v", err)
+	}
+	if err := validateRuntimeConfig("development", ""); err != nil {
+		t.Fatalf("development should allow no API key: %v", err)
+	}
+}
+
+func TestHealthIncludesDatabaseReadinessAndSecurityHeaders(t *testing.T) {
+	c := newTestClient(t, "")
+	resp, err := http.Get(c.base + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health status = %d, want 200", resp.StatusCode)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing security headers: %#v", resp.Header)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "ok" || body["database"] != "ok" {
+		t.Fatalf("unexpected health response: %#v", body)
+	}
+}
+
+func TestCORSAllowlistAndPreflight(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "cors.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	s := newServer(db, "")
+	s.corsOrigins = []string{"https://dashboard.example.test"}
+	handler := s.routes()
+
+	allowed := httptest.NewRequest("GET", "/health", nil)
+	allowed.Header.Set("Origin", "https://dashboard.example.test")
+	allowedResp := httptest.NewRecorder()
+	handler.ServeHTTP(allowedResp, allowed)
+	if allowedResp.Code != http.StatusOK || allowedResp.Header().Get("Access-Control-Allow-Origin") != "https://dashboard.example.test" {
+		t.Fatalf("allowed CORS origin: status=%d headers=%v", allowedResp.Code, allowedResp.Header())
+	}
+
+	blocked := httptest.NewRequest("GET", "/health", nil)
+	blocked.Header.Set("Origin", "https://attacker.example.test")
+	blockedResp := httptest.NewRecorder()
+	handler.ServeHTTP(blockedResp, blocked)
+	if blockedResp.Code != http.StatusForbidden { t.Fatalf("untrusted origin status=%d", blockedResp.Code) }
+
+	preflight := httptest.NewRequest("OPTIONS", "/products", nil)
+	preflight.Header.Set("Origin", "https://dashboard.example.test")
+	preflight.Header.Set("Access-Control-Request-Method", "GET")
+	preflightResp := httptest.NewRecorder()
+	handler.ServeHTTP(preflightResp, preflight)
+	if preflightResp.Code != http.StatusNoContent || preflightResp.Header().Get("Access-Control-Allow-Headers") == "" {
+		t.Fatalf("preflight status=%d headers=%v", preflightResp.Code, preflightResp.Header())
+	}
+}
+
+func TestProductionRequiresPostgresURL(t *testing.T) {
+	if err := validateProductionDatabase("production", ""); err == nil {
+		t.Fatal("production accepted an empty DATABASE_URL")
+	}
+	if err := validateProductionDatabase("production", "postgresql://example"); err != nil {
+		t.Fatalf("production rejected a configured DATABASE_URL: %v", err)
+	}
+	if err := validateProductionDatabase("development", ""); err != nil {
+		t.Fatalf("development should allow SQLite: %v", err)
+	}
+}

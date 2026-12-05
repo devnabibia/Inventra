@@ -1,0 +1,1164 @@
+<script>
+  import { onMount } from 'svelte';
+  import { queueSale, queuedSales, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
+
+  const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+  const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
+  const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+  let token = localStorage.getItem('touchin_token') || '';
+  let user = JSON.parse(localStorage.getItem('touchin_user') || 'null');
+  let authMode = 'login';
+  let authForm = { email: '', password: '', business_name: '', full_name: '' };
+  let loading = false;
+  let busy = false;
+  let error = '';
+  let notice = '';
+  let view = 'overview';
+  let branches = [];
+  let products = [];
+  let suppliers = [];
+  let customers = [];
+  let customerForm = { name: '', phone: '', email: '', address: '', tax_number: '', notes: '' };
+  let customerSales = [];
+  let activeCustomer = null;
+  let expenses = [];
+  let financialSummary = { revenue: 0, cost_of_goods: 0, gross_profit: 0, refunds: 0, expenses: 0, net_profit: 0, orders: 0, expense_count: 0 };
+  let expenseForm = { branch_id: '', category: 'Rent', description: '', amount: '', spent_at: new Date().toISOString().slice(0, 10) };
+  let purchaseOrders = [];
+  let stocktakes = [];
+  let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
+  let stocktakeCounts = [];
+  let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+  let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
+  let stock = [];
+  let sales = [];
+  let saleReturns = [];
+  let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
+  $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
+  let summary = { totals: { orders: 0, revenue: 0, profit: 0, avg_order_value: 0 }, series: [] };
+  let lowStock = [];
+  let topProducts = [];
+  let teamMembers = [];
+  let auditEvents = [];
+  let teamForm = { email: '', role: 'staff' };
+  let memberships = [];
+  let branchForm = { code: '', name: '', address: '' };
+  let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+  let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
+  let adjustStockForm = { branch_id: '', product_id: '', quantity_change: -1, note: '' };
+  let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, note: '' };
+  let saleForm = { branch_id: '', product_id: '', quantity: 1, customer: '' };
+  let posBranchId = '';
+  let posCustomer = '';
+  let posCustomerId = '';
+  let posBarcode = '';
+  let posCart = [];
+  let posPayments = [{ method: 'cash', amount: '', reference: '' }];
+  let posShift = null;
+  let shiftFloat = '0';
+  let shiftClosing = '';
+  let lastReceipt = null;
+  let pendingOfflineSales = [];
+  let syncingOffline = false;
+  let mpesaPhone = '';
+  let paymentIntentId = '';
+  let providerPaymentStatus = '';
+  let cardIntentId = '';
+  let cardPaymentStatus = '';
+  $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
+
+  const nav = [
+    { id: 'overview', label: 'Overview', icon: '◫' },
+    { id: 'products', label: 'Products', icon: '▦' },
+    { id: 'branches', label: 'Branches', icon: '⌂' },
+    { id: 'stock', label: 'Stock control', icon: '⇄' },
+    { id: 'purchasing', label: 'Purchasing', icon: '▤' },
+    { id: 'customers', label: 'Customers', icon: '♙' },
+    { id: 'finance', label: 'Finance', icon: '◈' },
+    { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
+    { id: 'pos', label: 'Point of Sale', icon: '▣' },
+    { id: 'sales', label: 'Sales', icon: '↗' },
+    { id: 'reports', label: 'Reports', icon: '▥' },
+    { id: 'team', label: 'Team', icon: '♙' },
+    { id: 'activity', label: 'Activity log', icon: '◷' }
+  ];
+
+  async function downloadCSV(resource) {
+    error = '';
+    try {
+      const response = await fetch(`${API_BASE}/exports/${resource}.csv`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || `Export failed (${response.status})`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url; link.download = `inventra-${resource}.csv`;
+      document.body.appendChild(link); link.click(); link.remove();
+      URL.revokeObjectURL(url);
+      notice = `${resource} CSV export is ready.`;
+    } catch (err) { error = err.message; }
+  }
+
+  async function api(path, options = {}) {
+    const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers };
+    const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    if (response.status === 204) return null;
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    return payload;
+  }
+
+  async function loadMemberships() {
+    try { memberships = await api('/auth/memberships') || []; }
+    catch (err) { error = err.message; }
+  }
+
+  async function switchWorkspace(event) {
+    const tenantId = Number(event.currentTarget.value);
+    if (!tenantId || tenantId === user?.tenant_id) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/auth/switch', { method: 'POST', body: JSON.stringify({ tenant_id: tenantId }) });
+      token = result.token; user = result.user;
+      localStorage.setItem('touchin_token', token);
+      localStorage.setItem('touchin_user', JSON.stringify(user));
+      view = 'overview';
+      posCart = []; posShift = null; lastReceipt = null;
+      activeCustomer = null; customerSales = []; customers = [];
+      returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
+      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
+      notice = `Switched to ${result.business_name}.`;
+      await loadMemberships();
+      await refreshData();
+      await loadCurrentShift();
+    } catch (err) { error = err.message; await loadMemberships(); }
+    finally { busy = false; }
+  }
+
+  async function loadTeam() {
+    if (user?.role !== 'owner') return;
+    teamMembers = await api('/team/members');
+  }
+
+  async function loadAudit() {
+    if (!['owner', 'manager'].includes(user?.role)) return;
+    auditEvents = await api('/audit?limit=100');
+  }
+
+  async function addTeamMember(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/team/members', { method: 'POST', body: JSON.stringify(teamForm) });
+      teamForm = { email: '', role: 'staff' };
+      notice = 'Team member added to this business.';
+      await loadTeam();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function updateTeamRole(userId, role) {
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/team/members/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) });
+      notice = 'Team member role updated.';
+      await loadTeam();
+    } catch (err) { error = err.message; await loadTeam(); }
+    finally { busy = false; }
+  }
+
+  async function removeTeamMember(userId) {
+    if (!confirm('Remove this person from your business? Their access to this business will end.')) return;
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/team/members/${userId}`, { method: 'DELETE' });
+      notice = 'Team member removed.';
+      await loadTeam();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function refreshData() {
+    loading = true;
+    error = '';
+    try {
+      const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows, customerRows] = await Promise.all([
+        api('/branches'), api('/products?limit=500'), api('/stock?limit=500'),
+        api('/sales?limit=10'), api('/reports/sales-summary?group_by=day'),
+        api('/reports/low-stock'), api('/reports/top-products?by=revenue&limit=5'),
+        api('/customers?limit=100')
+      ]);
+      branches = branchRows || [];
+      products = productRows || [];
+      stock = stockRows || [];
+      sales = saleRows || [];
+      summary = salesSummary || summary;
+      lowStock = lowRows || [];
+      topProducts = topRows || [];
+      customers = customerRows || [];
+      if (!stockForm.branch_id && branches.length) stockForm.branch_id = String(branches[0].id);
+      if (!stockForm.product_id && products.length) stockForm.product_id = String(products[0].id);
+      if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
+      if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
+      if (!saleForm.product_id && products.length) saleForm.product_id = String(products[0].id);
+      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+      await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, branches, products, stock, sales, summary, lowStock, topProducts, customers });
+    } catch (err) {
+      if (/session|token|unauthorized/i.test(err.message)) {
+        error = err.message; logout(false);
+      } else {
+        const snapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+        if (snapshot) {
+          branches = snapshot.branches || []; products = snapshot.products || []; stock = snapshot.stock || [];
+          sales = snapshot.sales || []; summary = snapshot.summary || summary; lowStock = snapshot.lowStock || [];
+          topProducts = snapshot.topProducts || []; customers = snapshot.customers || [];
+          notice = 'Offline mode: showing the last saved catalogue and stock snapshot. New checkouts will wait for reconnection.';
+          error = '';
+          if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
+        } else { error = err.message; }
+      }
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function submitAuth(event) {
+    event.preventDefault();
+    busy = true; error = '';
+    try {
+      const path = authMode === 'register' ? '/auth/register' : '/auth/login';
+      const credentials = authMode === 'register' ? authForm : { email: authForm.email, password: authForm.password };
+      const payload = await api(path, { method: 'POST', body: JSON.stringify(credentials) });
+      token = payload.token;
+      user = payload.user;
+      localStorage.setItem('touchin_token', token);
+      localStorage.setItem('touchin_user', JSON.stringify(user));
+      authForm.password = '';
+      notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
+      await loadMemberships();
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function logout(showNotice = true) {
+    const oldToken = token;
+    token = ''; user = null;
+    localStorage.removeItem('touchin_token');
+    localStorage.removeItem('touchin_user');
+    branches = []; products = []; stock = []; sales = []; customers = [];
+    suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
+    activeCustomer = null; customerSales = [];
+    returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
+    if (showNotice) notice = 'You have signed out.';
+    if (oldToken) fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` } }).catch(() => {});
+  }
+
+  async function createBranch(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/branches', { method: 'POST', body: JSON.stringify(branchForm) });
+      branchForm = { code: '', name: '', address: '' };
+      notice = 'Branch added successfully.'; await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function createProduct(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/products', { method: 'POST', body: JSON.stringify({
+        ...productForm, unit_price: Number(productForm.unit_price), cost_price: Number(productForm.cost_price),
+        reorder_level: Number(productForm.reorder_level)
+      }) });
+      productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+      notice = 'Product added successfully.'; await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function receiveStock(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/stock/receive', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(stockForm.branch_id), product_id: Number(stockForm.product_id),
+        quantity: Number(stockForm.quantity), note: stockForm.note
+      }) });
+      notice = 'Stock received and ledger updated.'; await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function loadPurchasing() {
+    try {
+      const [supplierRows, orderRows] = await Promise.all([api('/suppliers?active_only=false'), api('/purchase-orders?limit=100')]);
+      suppliers = supplierRows || [];
+      purchaseOrders = orderRows || [];
+      if (!purchaseOrderForm.supplier_id && suppliers.some(item => item.is_active)) purchaseOrderForm.supplier_id = String(suppliers.find(item => item.is_active).id);
+      if (!purchaseOrderForm.branch_id && branches.length) purchaseOrderForm.branch_id = String(branches[0].id);
+      if (!purchaseOrderForm.product_id && products.length) purchaseOrderForm.product_id = String(products[0].id);
+    } catch (err) { error = err.message; }
+  }
+
+  async function createSupplier(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/suppliers', { method: 'POST', body: JSON.stringify(supplierForm) });
+      supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+      notice = 'Supplier saved successfully.';
+      await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function createPurchaseOrder(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const order = await api('/purchase-orders', { method: 'POST', body: JSON.stringify({
+        supplier_id: Number(purchaseOrderForm.supplier_id), branch_id: Number(purchaseOrderForm.branch_id),
+        items: [{ product_id: Number(purchaseOrderForm.product_id), quantity: Number(purchaseOrderForm.quantity), unit_cost: Number(purchaseOrderForm.unit_cost) }]
+      }) });
+      notice = `Purchase order ${order.order_number} created as a draft.`;
+      purchaseOrderForm = { ...purchaseOrderForm, quantity: 1, unit_cost: '' };
+      await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function submitPurchaseOrder(id) {
+    busy = true; error = ''; notice = '';
+    try { await api(`/purchase-orders/${id}/submit`, { method: 'POST' }); notice = 'Purchase order submitted to supplier.'; await loadPurchasing(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function receivePurchaseOrder(order) {
+    const lines = order.items.filter(item => item.quantity_ordered > item.quantity_received).map(item => ({ item_id: item.id, quantity: item.quantity_ordered - item.quantity_received }));
+    if (!lines.length) return;
+    if (!confirm(`Receive all ${lines.reduce((n, line) => n + line.quantity, 0)} outstanding units for ${order.order_number} into ${order.branch_name}?`)) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const updated = await api(`/purchase-orders/${order.id}/receive`, { method: 'POST', body: JSON.stringify({ reference: order.order_number, note: 'Goods received against purchase order', items: lines }) });
+      notice = `Goods received. ${updated.order_number} is now ${updated.status.replace('_', ' ')}.`;
+      await loadPurchasing(); await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function cancelPurchaseOrder(id) {
+    if (!confirm('Cancel this purchase order?')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/purchase-orders/${id}/cancel`, { method: 'POST' }); notice = 'Purchase order cancelled.'; await loadPurchasing(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function prepareStocktakeCounts() {
+    const branchId = Number(stocktakeForm.branch_id);
+    stocktakeCounts = products.map(product => {
+      const balance = stock.find(row => Number(row.branch_id) === branchId && Number(row.product_id) === Number(product.id));
+      return { product_id: product.id, name: product.name, sku: product.sku, expected: Number(balance?.quantity || 0), counted_quantity: Number(balance?.quantity || 0) };
+    });
+  }
+
+  async function loadStocktakes() {
+    try {
+      stocktakes = await api('/stocktakes?limit=100') || [];
+      if (!stocktakeForm.branch_id && branches.length) stocktakeForm.branch_id = String(branches[0].id);
+      prepareStocktakeCounts();
+    } catch (err) { error = err.message; }
+  }
+
+  async function createStocktake(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/stocktakes', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(stocktakeForm.branch_id), notes: stocktakeForm.notes,
+        items: stocktakeCounts.map(line => ({ product_id: Number(line.product_id), counted_quantity: Number(line.counted_quantity) }))
+      }) });
+      notice = `Stocktake ${result.count_number} saved as a draft. Review it, then apply the count to update inventory.`;
+      await loadStocktakes();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function applyStocktake(id) {
+    if (!confirm('Apply this physical count? Inventory quantities will be adjusted and the stock ledger updated.')) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api(`/stocktakes/${id}/apply`, { method: 'POST' });
+      notice = `Stocktake ${result.count_number} applied. Inventory has been reconciled.`;
+      await loadStocktakes(); await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function cancelStocktake(id) {
+    if (!confirm('Cancel this draft stocktake?')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/stocktakes/${id}/cancel`, { method: 'POST' }); notice = 'Stocktake cancelled.'; await loadStocktakes(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function loadFinance() {
+    try {
+      const [expenseRows, summaryRow] = await Promise.all([api('/expenses?limit=100'), api('/reports/financial-summary')]);
+      expenses = expenseRows || [];
+      financialSummary = summaryRow || financialSummary;
+      if (!expenseForm.branch_id && branches.length) expenseForm.branch_id = String(branches[0].id);
+    } catch (err) { error = err.message; }
+  }
+
+  async function createExpense(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/expenses', { method: 'POST', body: JSON.stringify({
+        branch_id: expenseForm.branch_id ? Number(expenseForm.branch_id) : null,
+        category: expenseForm.category, description: expenseForm.description,
+        amount: Number(expenseForm.amount), spent_at: expenseForm.spent_at
+      }) });
+      expenseForm = { ...expenseForm, description: '', amount: '' };
+      notice = 'Expense recorded in the business ledger.';
+      await loadFinance();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function voidExpense(id) {
+    if (!confirm('Void this expense? It will remain in history but will no longer affect net profit.')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/expenses/${id}/void`, { method: 'POST' }); notice = 'Expense voided.'; await loadFinance(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function createCustomer(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/customers', { method: 'POST', body: JSON.stringify(customerForm) });
+      customerForm = { name: '', phone: '', email: '', address: '', tax_number: '', notes: '' };
+      notice = 'Customer profile created.';
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function loadCustomerSales(customer) {
+    activeCustomer = customer; customerSales = []; error = '';
+    try { customerSales = await api(`/customers/${customer.id}/sales?limit=100`) || []; }
+    catch (err) { error = err.message; }
+  }
+
+  async function adjustStock(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/stock/adjust', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(adjustStockForm.branch_id), product_id: Number(adjustStockForm.product_id),
+        quantity_change: Number(adjustStockForm.quantity_change), note: adjustStockForm.note
+      }) });
+      notice = 'Stock adjustment recorded in the movement ledger.';
+      adjustStockForm = { ...adjustStockForm, quantity_change: -1, note: '' };
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function transferStock(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/stock/transfer', { method: 'POST', body: JSON.stringify({
+        from_branch_id: Number(transferForm.from_branch_id), to_branch_id: Number(transferForm.to_branch_id),
+        product_id: Number(transferForm.product_id), quantity: Number(transferForm.quantity), note: transferForm.note
+      }) });
+      notice = 'Stock transferred. Both branch ledgers have been updated.';
+      transferForm = { ...transferForm, quantity: 1, note: '' };
+      await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function createSale(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/sales', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(saleForm.branch_id), customer: saleForm.customer || null,
+        customer_id: saleForm.customer_id ? Number(saleForm.customer_id) : null,
+        items: [{ product_id: Number(saleForm.product_id), quantity: Number(saleForm.quantity) }]
+      }) });
+      saleForm = { ...saleForm, quantity: 1, customer: '' };
+      notice = 'Sale recorded successfully.'; await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function refreshOfflineQueue() {
+    try { pendingOfflineSales = (await queuedSales()).filter(item => Number(item.tenantId) === Number(user?.tenant_id)); }
+    catch (err) { error = 'Offline queue is unavailable in this browser.'; }
+  }
+
+  async function syncOfflineSales() {
+    if (!token || !navigator.onLine || syncingOffline) return;
+    syncingOffline = true;
+    try {
+      await refreshOfflineQueue();
+      for (const item of [...pendingOfflineSales]) {
+        if (Number(item.tenantId) !== Number(user?.tenant_id)) continue;
+        try {
+          await api('/sales', {
+            method: 'POST',
+            headers: { 'Idempotency-Key': item.key },
+            body: JSON.stringify(item.payload)
+          });
+          await removeQueuedSale(item.key);
+        } catch (err) {
+          // Keep the order visible for a cashier/manager to resolve stock or shift conflicts.
+          error = `Offline sale from ${new Date(item.createdAt).toLocaleString()} is still pending: ${err.message}`;
+          break;
+        }
+      }
+      await refreshOfflineQueue();
+      if (pendingOfflineSales.length === 0) {
+        await refreshData();
+        await loadCurrentShift();
+      }
+    } finally { syncingOffline = false; }
+  }
+
+  async function loadCurrentShift() {
+    try {
+      const result = await api('/pos/shifts/current');
+      posShift = result?.shift || null;
+      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+      await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, posShift });
+    } catch (err) {
+      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+      posShift = cachedSnapshot?.posShift || null;
+    }
+  }
+
+  async function startCashierShift(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/pos/shifts', { method: 'POST', body: JSON.stringify({ branch_id: Number(posBranchId), opening_float: Number(shiftFloat || 0) }) });
+      posShift = result; notice = 'Cashier shift opened. You can now start checking out customers.';
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function endCashierShift(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api(`/pos/shifts/${posShift.id}/close`, { method: 'POST', body: JSON.stringify({ closing_count: Number(shiftClosing) }) });
+      posShift = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`;
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function availableFor(productId) {
+    const balance = stock.find(row => Number(row.product_id) === Number(productId) && Number(row.branch_id) === Number(posBranchId));
+    return Number(balance?.quantity || 0);
+  }
+
+  function addToCart(product) {
+    if (!posBranchId) { error = 'Choose a branch before adding products.'; return; }
+    const available = availableFor(product.id);
+    const existing = posCart.find(line => line.product_id === product.id);
+    if ((existing?.quantity || 0) + 1 > available) { error = `Only ${available} units of ${product.name} are available at this branch.`; return; }
+    error = '';
+    if (existing) posCart = posCart.map(line => line.product_id === product.id ? { ...line, quantity: line.quantity + 1 } : line);
+    else posCart = [...posCart, { product_id: product.id, name: product.name, sku: product.sku, unit_price: product.unit_price, quantity: 1 }];
+  }
+
+  function updateCartQuantity(productId, quantity) {
+    const next = Number(quantity);
+    if (!Number.isInteger(next) || next < 1) { posCart = posCart.filter(line => line.product_id !== productId); return; }
+    const line = posCart.find(item => item.product_id === productId);
+    if (next > availableFor(productId)) { error = `Only ${availableFor(productId)} units are available.`; return; }
+    error = '';
+    posCart = posCart.map(item => item.product_id === productId ? { ...item, quantity: next } : item);
+  }
+
+  function addBarcodeProduct(event) {
+    event.preventDefault();
+    const value = posBarcode.trim().toLowerCase();
+    const product = products.find(item => String(item.sku).toLowerCase() === value);
+    if (!product) { error = 'No product matches that barcode or SKU.'; return; }
+    addToCart(product); posBarcode = '';
+  }
+
+  function addPaymentLine() {
+    posPayments = [...posPayments, { method: 'mpesa', amount: '', reference: '' }];
+  }
+
+  function removePaymentLine(index) {
+    if (posPayments.length === 1) return;
+    posPayments = posPayments.filter((_, i) => i !== index);
+  }
+
+  async function startMpesaPayment() {
+    if (!posTotal || !mpesaPhone.trim()) { error = 'Enter a Kenyan mobile number and add items first.'; return; }
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/payments/mpesa/stkpush', { method: 'POST', body: JSON.stringify({
+        amount: Number(posTotal.toFixed(2)), phone: mpesaPhone.trim(), reference: 'INVENTRA POS', description: 'Inventra POS checkout'
+      }) });
+      paymentIntentId = result.id;
+      providerPaymentStatus = result.status;
+      posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: '' }];
+      notice = 'STK Push sent. Complete the prompt on the customer phone, then check payment status.';
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function startCardPayment() {
+    if (!posTotal) { error = 'Add items to the cart first.'; return; }
+    const checkoutWindow = window.open('about:blank', '_blank');
+    busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/payments/card/checkout', { method: 'POST', body: JSON.stringify({
+        amount: Number(posTotal.toFixed(2)), description: 'Inventra POS checkout'
+      }) });
+      cardIntentId = result.id; cardPaymentStatus = result.status;
+      if (checkoutWindow) checkoutWindow.location.href = result.checkout_url;
+      else window.location.href = result.checkout_url;
+      notice = 'Secure card checkout opened. Complete payment, then check its status here.';
+    } catch (err) { if (checkoutWindow) checkoutWindow.close(); error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function checkCardPayment() {
+    if (!cardIntentId) return;
+    busy = true; error = '';
+    try {
+      const result = await api(`/payments/${cardIntentId}`);
+      cardPaymentStatus = result.status;
+      if (result.status === 'paid') {
+        posPayments = [{ method: 'card', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${cardIntentId}` }];
+        notice = 'Card payment confirmed by Stripe. Complete checkout to record the sale.';
+      } else if (result.status === 'failed') { error = 'Card payment was not completed.'; }
+      else { notice = 'Card payment is still pending confirmation.'; }
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function checkMpesaPayment() {
+    if (!paymentIntentId) return;
+    busy = true; error = '';
+    try {
+      const result = await api(`/payments/${paymentIntentId}`);
+      providerPaymentStatus = result.status;
+      if (result.status === 'paid') {
+        posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${paymentIntentId}` }];
+        notice = 'M-Pesa payment confirmed by Safaricom. Complete checkout to record the sale.';
+      } else if (result.status === 'failed') {
+        error = 'M-Pesa payment was not completed. You can retry the STK prompt.';
+      } else { notice = 'Payment is still pending. Approve the STK prompt and check again.'; }
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function checkoutPOS(event) {
+    event.preventDefault();
+    if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
+    if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
+    const payments = posPayments.map(line => ({ method: line.method, amount: Number(line.amount), reference: line.reference?.trim() || null }));
+    if (payments.length === 1 && (!payments[0].amount || payments[0].amount <= 0)) payments[0].amount = Number(posTotal.toFixed(2));
+    if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
+      error = 'Payment amounts must add up to the order total.'; return;
+    }
+    busy = true; error = ''; notice = '';
+    const receiptLines = posCart.map(line => ({ ...line }));
+    try {
+      const sale = await api('/sales', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
+        customer_id: posCustomerId ? Number(posCustomerId) : null,
+        shift_id: posShift.id,
+        items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
+        payments
+      }) });
+      lastReceipt = { ...sale, receiptLines };
+      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }];
+      paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
+      notice = `Sale #${sale.id} completed. Receipt is ready.`;
+      await refreshData();
+      await loadCurrentShift();
+    } catch (err) {
+      if (err instanceof TypeError || !navigator.onLine) {
+        const key = crypto.randomUUID();
+        const payload = {
+          branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
+          customer_id: posCustomerId ? Number(posCustomerId) : null,
+          shift_id: posShift.id,
+          items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
+          payments
+        };
+        try {
+          await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
+          await refreshOfflineQueue();
+          posCart = []; posCustomer = ''; posCustomerId = '';
+          notice = 'Connection lost. Sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
+          error = '';
+        } catch (queueError) { error = `Could not save offline sale: ${queueError.message}`; }
+      } else { error = err.message; }
+    }
+    finally { busy = false; }
+  }
+
+  function printReceipt() { window.print(); }
+
+  async function loadSaleReturns() {
+    saleReturns = [];
+    if (!returnForm.sale_id) return;
+    try { saleReturns = await api(`/sales/${returnForm.sale_id}/returns`) || []; }
+    catch (err) { error = err.message; }
+    if (selectedReturnSale?.items?.length && !selectedReturnSale.items.some(item => String(item.id) === String(returnForm.sale_item_id))) {
+      returnForm.sale_item_id = String(selectedReturnSale.items[0].id);
+    }
+  }
+
+  async function createSaleReturn(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api(`/sales/${returnForm.sale_id}/returns`, { method: 'POST', body: JSON.stringify({
+        reason: returnForm.reason, refund_method: returnForm.refund_method, restock: returnForm.restock,
+        items: [{ sale_item_id: Number(returnForm.sale_item_id), quantity: Number(returnForm.quantity) }]
+      }) });
+      notice = `Return ${result.return_number} recorded. Refund amount: ${money(result.refund_amount)}.`;
+      returnForm = { ...returnForm, quantity: 1, reason: '' };
+      await loadSaleReturns(); await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function voidSale(id) {
+    if (!confirm('Void this sale and return its items to stock?')) return;
+    busy = true; error = ''; notice = '';
+    try { await api(`/sales/${id}/void`, { method: 'POST' }); notice = 'Sale voided and stock restored.'; await refreshData(); }
+    catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  onMount(() => {
+    const onlineHandler = () => syncOfflineSales();
+    window.addEventListener('online', onlineHandler);
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if (token) {
+      loadMemberships().then(refreshData).then(loadCurrentShift).then(refreshOfflineQueue).then(syncOfflineSales);
+    }
+    return () => window.removeEventListener('online', onlineHandler);
+  });
+</script>
+
+<svelte:head>
+  <title>Inventra — Inventory workspace</title>
+  <meta name="description" content="Manage products, stock, branches and sales with Inventra." />
+</svelte:head>
+
+{#if !token}
+  <main class="auth-shell">
+    <section class="auth-visual">
+      <div class="brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
+      <div class="auth-copy">
+        <span class="eyebrow">INVENTORY, IN CONTROL</span>
+        <h1>Know your stock.<br /><em>Grow your business.</em></h1>
+        <p>One clear workspace for products, branches, stock movement and sales performance.</p>
+        <div class="visual-stats">
+          <div><strong>01</strong><span>One live stock ledger</span></div>
+          <div><strong>∞</strong><span>Room to grow with your team</span></div>
+        </div>
+      </div>
+      <div class="auth-foot">Built for businesses that keep moving.</div>
+    </section>
+    <section class="auth-panel">
+      <div class="auth-card">
+        <div class="mobile-brand brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
+        <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : 'GET STARTED'}</span>
+        <h2>{authMode === 'login' ? 'Sign in to Inventra' : 'Create your workspace'}</h2>
+        <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : 'Set up your business account in a few steps.'}</p>
+        {#if error}<div class="alert error">{error}</div>{/if}
+        <form onsubmit={submitAuth} class="form-stack">
+          {#if authMode === 'register'}
+            <label>Business name<input bind:value={authForm.business_name} required maxlength="100" placeholder="e.g. Nabibia Stores" /></label>
+            <label>Your full name<input bind:value={authForm.full_name} required maxlength="100" placeholder="Full name" /></label>
+          {/if}
+          <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
+          <label>Password<input type="password" bind:value={authForm.password} required minlength="10" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
+          <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
+        </form>
+        <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+        <p class="security-note"><span>⌑</span> Secure sessions · Your business data stays separate</p>
+      </div>
+    </section>
+  </main>
+{:else}
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav>
+        {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
+          <button class:active={view === item.id} class="nav-link" onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon">{item.icon}</span>{item.label}{#if item.id === 'stock' && lowStock.length}<span class="nav-count">{lowStock.length}</span>{/if}</button>
+        {/each}
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="help-card"><span class="help-icon">✦</span><strong>Keep stock moving</strong><p>Record every receipt and sale to keep your numbers reliable.</p></div>
+        <button class="profile" onclick={() => logout()}>
+          <span class="avatar">{(user?.full_name || 'U').slice(0,1).toUpperCase()}</span>
+          <span class="profile-copy"><strong>{user?.full_name || 'Business user'}</strong><small>{user?.role || 'owner'}</small></span>
+          <span class="logout-icon">↗</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="crumb"><span>Workspace</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
+        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business workspace" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button></div>
+      </header>
+      <div class="page-content">
+        {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
+        {#if notice}<div class="alert success">{notice}<button onclick={() => notice = ''}>×</button></div>{/if}
+        {#if view === 'overview'}
+          <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>Here’s what’s happening across your business today.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh overview</button></div>
+          <section class="metric-grid">
+            <article class="metric-card"><div class="metric-top"><span>Total products</span><span class="metric-icon violet">▦</span></div><strong>{products.length}</strong><small>Active products in catalogue</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Branches</span><span class="metric-icon blue">⌂</span></div><strong>{branches.length}</strong><small>Business locations</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Sales revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>{summary.totals?.orders || 0} completed orders in range</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Low-stock alerts</span><span class="metric-icon orange">!</span></div><strong>{lowStock.length}</strong><small>{lowStock.length ? 'Items need replenishment' : 'Stock levels look healthy'}</small></article>
+          </section>
+          <section class="content-grid">
+            <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest completed transactions</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
+              {#if sales.length}
+                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each sales.slice(0,6) as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td></tr>{/each}</tbody></table></div>
+              {:else}<div class="empty-state"><span>↗</span><strong>No sales recorded yet</strong><p>Your completed sales will appear here.</p><button class="btn secondary" onclick={() => view = 'sales'}>Record a sale</button></div>{/if}
+            </article>
+            <article class="panel alert-panel"><div class="panel-heading"><div><h3>Stock attention</h3><p>Products at or below reorder level</p></div><span class="count-badge">{lowStock.length}</span></div>
+              {#if lowStock.length}
+                <div class="attention-list">{#each lowStock.slice(0,6) as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · {item.sku}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>
+              {:else}<div class="healthy-state"><span>✓</span><strong>All clear</strong><p>No products are below their reorder level.</p></div>{/if}
+              <button class="text-button panel-link" onclick={() => view = 'stock'}>Open stock control →</button>
+            </article>
+          </section>
+          <section class="panel quick-panel"><div class="panel-heading"><div><h3>Quick actions</h3><p>Common tasks, one click away</p></div></div><div class="quick-actions"><button onclick={() => view = 'products'}><span class="quick-icon violet">＋</span><span><strong>Add product</strong><small>Expand your catalogue</small></span><b>→</b></button><button onclick={() => view = 'branches'}><span class="quick-icon blue">⌂</span><span><strong>Add branch</strong><small>Manage another location</small></span><b>→</b></button><button onclick={() => view = 'stock'}><span class="quick-icon green">⇄</span><span><strong>Receive stock</strong><small>Update available quantities</small></span><b>→</b></button><button onclick={() => view = 'sales'}><span class="quick-icon orange">↗</span><span><strong>Record sale</strong><small>Capture a new transaction</small></span><b>→</b></button></div></section>
+        {:else if view === 'products'}
+          <div class="page-heading"><div><span class="eyebrow">CATALOGUE</span><h1>Products</h1><p>Manage the items your business buys and sells.</p></div></div>
+          <section class="content-grid management-grid">
+            <article class="panel"><div class="panel-heading"><div><h3>Add a product</h3><p>Enter product details and pricing</p></div></div>{#if user?.role === 'owner' || user?.role === 'manager'}
+            <form class="form-stack compact" onsubmit={createProduct}><label>Product name<input bind:value={productForm.name} required placeholder="e.g. 2L cooking oil" /></label><div class="field-row"><label>SKU<input bind:value={productForm.sku} required placeholder="SKU-001" /></label><label>Category<input bind:value={productForm.category} placeholder="Food, electronics…" /></label></div><div class="field-row"><label>Selling price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.unit_price} required /></label><label>Cost price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.cost_price} required /></label></div><label>Reorder level<input type="number" min="0" bind:value={productForm.reorder_level} /></label><button class="btn primary" disabled={busy}>Save product <span>→</span></button></form>
+            {:else}<p class="muted">Only owners and managers can change the product catalogue.</p>{/if}</article>
+            <article class="panel"><div class="panel-heading"><div><h3>Product catalogue</h3><p>{products.length} products registered</p></div></div>{#if products.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Category</th><th class="right">Price</th></tr></thead><tbody>{#each products as product}<tr><td class="strong">{product.name}</td><td><code>{product.sku}</code></td><td>{product.category || '—'}</td><td class="right strong">{money(product.unit_price)}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No products yet</strong><p>Add your first product using the form.</p></div>{/if}</article>
+          </section>
+        {:else if view === 'branches'}
+          <div class="page-heading"><div><span class="eyebrow">LOCATIONS</span><h1>Branches</h1><p>Keep every business location organised.</p></div></div>
+          <section class="content-grid management-grid">
+            <article class="panel"><div class="panel-heading"><div><h3>Add a branch</h3><p>Create a new stock location</p></div></div>{#if user?.role === 'owner' || user?.role === 'manager'}
+            <form class="form-stack compact" onsubmit={createBranch}><label>Branch name<input bind:value={branchForm.name} required placeholder="e.g. Nairobi CBD" /></label><label>Branch code<input bind:value={branchForm.code} required maxlength="20" placeholder="NBO-01" /></label><label>Address (optional)<input bind:value={branchForm.address} placeholder="Street, town" /></label><button class="btn primary" disabled={busy}>Save branch <span>→</span></button></form>
+            {:else}<p class="muted">Only owners and managers can manage branches.</p>{/if}</article>
+            <article class="panel"><div class="panel-heading"><div><h3>Your branches</h3><p>{branches.length} locations</p></div></div>{#if branches.length}<div class="branch-list">{#each branches as branch}<div class="branch-item"><span class="branch-icon">⌂</span><div><strong>{branch.name}</strong><small>{branch.code} · {branch.address || 'No address added'}</small></div><span class:inactive={!branch.is_active} class="status-pill">{branch.is_active ? 'Active' : 'Inactive'}</span></div>{/each}</div>{:else}<div class="empty-state small"><strong>No branches yet</strong><p>Add your first business location.</p></div>{/if}</article>
+          </section>
+        {:else if view === 'stock'}
+          <div class="page-heading"><div><span class="eyebrow">INVENTORY OPERATIONS</span><h1>Stock control</h1><p>Review quantities and record incoming stock.</p></div><button class="btn secondary" onclick={() => downloadCSV('stock')}>Export stock CSV ↓</button></div>
+          <section class="content-grid management-grid">
+            <article class="panel"><div class="panel-heading"><div><h3>Receive stock</h3><p>Incoming quantities are added to the stock ledger</p></div></div><form class="form-stack compact" onsubmit={receiveStock}><label>Branch<select bind:value={stockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={stockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity received<input type="number" min="1" step="1" bind:value={stockForm.quantity} required /></label><label>Note<input bind:value={stockForm.note} placeholder="Supplier delivery, purchase order…" /></label><button class="btn primary" disabled={busy || !branches.length || !products.length}>Record receipt <span>→</span></button></form></article>
+            <article class="panel"><div class="panel-heading"><div><h3>Adjust stock</h3><p>Record damaged, missing or corrected quantities with a reason.</p></div></div><form class="form-stack compact" onsubmit={adjustStock}><label>Branch<select bind:value={adjustStockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={adjustStockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity change<input type="number" step="1" bind:value={adjustStockForm.quantity_change} required /></label><label>Reason<input bind:value={adjustStockForm.note} required placeholder="Damaged, missing, correction…" /></label><button class="btn secondary" disabled={busy || !branches.length || !products.length}>Record adjustment</button></form></article>
+            <article class="panel"><div class="panel-heading"><div><h3>Transfer between branches</h3><p>Move stock while preserving both branch movement histories.</p></div></div><form class="form-stack compact" onsubmit={transferStock}><label>From branch<select bind:value={transferForm.from_branch_id} required><option value="">Choose source</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>To branch<select bind:value={transferForm.to_branch_id} required><option value="">Choose destination</option>{#each branches as branch}<option value={branch.id} disabled={String(branch.id) === String(transferForm.from_branch_id)}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={transferForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity<input type="number" min="1" step="1" bind:value={transferForm.quantity} required /></label><label>Note (optional)<input bind:value={transferForm.note} placeholder="Transfer reference" /></label><button class="btn secondary" disabled={busy || !branches.length || !products.length || !transferForm.from_branch_id || !transferForm.to_branch_id || transferForm.from_branch_id === transferForm.to_branch_id}>Transfer stock</button></form></article>
+            <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
+          </section>
+        {:else if view === 'purchasing'}
+          <div class="page-heading"><div><span class="eyebrow">SUPPLIERS & PROCUREMENT</span><h1>Purchasing</h1><p>Create purchase orders, track deliveries and update branch stock from goods received.</p></div><button class="btn secondary" onclick={loadPurchasing}>↻ Refresh purchasing</button></div>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Add supplier</h3><p>Keep supplier contacts and tax details in one place.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createSupplier}>
+                  <label>Supplier / company name<input bind:value={supplierForm.name} required maxlength="120" placeholder="e.g. Nairobi Wholesale Ltd" /></label>
+                  <div class="field-row"><label>Contact person<input bind:value={supplierForm.contact_name} placeholder="Contact name" /></label><label>Phone<input bind:value={supplierForm.phone} placeholder="+254…" /></label></div>
+                  <div class="field-row"><label>Email<input type="email" bind:value={supplierForm.email} placeholder="orders@supplier.co.ke" /></label><label>KRA PIN / Tax number<input bind:value={supplierForm.tax_number} placeholder="Tax number" /></label></div>
+                  <label>Address<input bind:value={supplierForm.address} placeholder="Town / address" /></label>
+                  <label>Notes<textarea bind:value={supplierForm.notes} rows="2" placeholder="Delivery terms or other notes"></textarea></label>
+                  <button class="btn primary" disabled={busy}>Save supplier →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can manage suppliers.</p>{/if}
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>New purchase order</h3><p>Draft an order for a supplier and destination branch.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createPurchaseOrder}>
+                  <label>Supplier<select bind:value={purchaseOrderForm.supplier_id} required><option value="">Choose supplier</option>{#each suppliers.filter(item => item.is_active) as supplier}<option value={supplier.id}>{supplier.name}</option>{/each}</select></label>
+                  <label>Receive at branch<select bind:value={purchaseOrderForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                  <label>Product<select bind:value={purchaseOrderForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
+                  <div class="field-row"><label>Quantity<input type="number" min="1" max="10000000" step="1" bind:value={purchaseOrderForm.quantity} required /></label><label>Unit cost (KES)<input type="number" min="0" step="0.01" bind:value={purchaseOrderForm.unit_cost} required /></label></div>
+                  <button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length}>Create draft order →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can create purchase orders.</p>{/if}
+            </article>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Supplier directory</h3><p>{suppliers.length} suppliers recorded</p></div></div>
+            {#if suppliers.length}
+              <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Contact</th><th>Phone / email</th><th>Status</th></tr></thead><tbody>
+                {#each suppliers as supplier}<tr><td class="strong">{supplier.name}<small class="sub-cell">{supplier.tax_number || 'No tax number'}</small></td><td>{supplier.contact_name || '—'}</td><td>{supplier.phone || '—'}<small class="sub-cell">{supplier.email || ''}</small></td><td><span class="status-pill">{supplier.is_active ? 'Active' : 'Inactive'}</span></td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No suppliers yet</strong><p>Add a supplier before creating a purchase order.</p></div>{/if}
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Purchase orders</h3><p>{purchaseOrders.length} orders · Goods received here update stock automatically.</p></div></div>
+            {#if purchaseOrders.length}
+              <div class="table-wrap"><table><thead><tr><th>Order</th><th>Supplier / branch</th><th>Items</th><th class="right">Subtotal</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                {#each purchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => receivePurchaseOrder(order)}>Receive outstanding</button>{:else}—{/if}</div></td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No purchase orders yet</strong><p>Create a draft order to begin tracking supplier deliveries.</p></div>{/if}
+          </section>
+        {:else if view === 'stocktakes'}
+          <div class="page-heading"><div><span class="eyebrow">INVENTORY ACCURACY</span><h1>Physical stocktake</h1><p>Count what is physically on your shelves and reconcile the ledger with a traceable adjustment.</p></div><button class="btn secondary" onclick={loadStocktakes}>↻ Refresh stocktakes</button></div>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Start a stocktake</h3><p>Counts are prefilled from the current system balance. Edit the counted quantities after physically checking stock.</p></div></div>
+            {#if user?.role === 'owner' || user?.role === 'manager'}
+            <form class="form-stack compact" onsubmit={createStocktake}>
+              <div class="field-row"><label>Branch<select bind:value={stocktakeForm.branch_id} required onchange={prepareStocktakeCounts}><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Notes<input bind:value={stocktakeForm.notes} placeholder="Monthly count, audit, etc." /></label></div>
+              {#if stocktakeCounts.length}
+                <div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th class="right">System quantity</th><th class="right">Physical count</th></tr></thead><tbody>
+                  {#each stocktakeCounts as line, i}<tr><td class="strong">{line.name}</td><td><code>{line.sku}</code></td><td class="right">{line.expected}</td><td class="right"><input aria-label={`Physical count for ${line.name}`} type="number" min="0" max="10000000" step="1" bind:value={stocktakeCounts[i].counted_quantity} /></td></tr>{/each}
+                </tbody></table></div>
+              {:else}<div class="empty-state small"><strong>No products to count</strong><p>Add products before starting a stocktake.</p></div>{/if}
+              <button class="btn primary" disabled={busy || !stocktakeForm.branch_id || !stocktakeCounts.length}>Save stocktake draft →</button>
+            </form>
+              {:else}<p class="muted">Only owners and managers can create stocktakes and apply inventory adjustments.</p>{/if}
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Stocktake history</h3><p>{stocktakes.length} counts recorded. Applying a draft reconciles quantities and records the variance in the stock ledger.</p></div></div>
+            {#if stocktakes.length}
+              <div class="table-wrap"><table><thead><tr><th>Count</th><th>Branch</th><th>Products</th><th>Variance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                {#each stocktakes as count}<tr><td class="strong">{count.count_number}<small class="sub-cell">{dateLabel(count.created_at)}</small></td><td>{count.branch_name}</td><td>{count.items.length}</td><td>{count.items.filter(item => item.variance !== 0).length} differences</td><td><span class="status-pill">{count.status}</span></td><td><div class="table-actions">{#if count.status === 'draft' && (user?.role === 'owner' || user?.role === 'manager')}<button class="text-button" disabled={busy} onclick={() => applyStocktake(count.id)}>Apply count</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelStocktake(count.id)}>Cancel</button>{:else if count.status === 'draft'}Manager approval required{:else}—{/if}</div></td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
+          </section>
+        {:else if view === 'pos'}
+          <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">${posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
+          {#if !posShift}
+            <section class="panel shift-panel">
+              <div><h3>Open your cashier shift</h3><p>Choose the branch and enter the opening cash float before serving customers.</p></div>
+              <form class="shift-form" onsubmit={startCashierShift}>
+                <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                <label>Opening float (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
+                <button class="btn primary" disabled={busy || !branches.length}>Open shift →</button>
+              </form>
+            </section>
+          {:else}
+            <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Expected cash {money(posShift.expected_cash)} · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
+          {/if}
+          {#if pendingOfflineSales.length || syncingOffline}
+            <div class="alert warning">
+              {#if syncingOffline}Synchronising offline sales…{:else}{pendingOfflineSales.length} sale(s) saved on this device and awaiting server confirmation.{/if}
+              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Sync now</button>
+            </div>
+          {/if}
+          <section class="pos-layout">
+            <article class="panel pos-catalogue">
+              <div class="panel-heading"><div><h3>Product catalogue</h3><p>Tap an item to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
+              <label class="pos-branch">Selling branch<select bind:value={posBranchId} disabled={!!posShift}>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
+              <div class="pos-products">
+                {#each products as product}
+                  <button class="pos-product" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>
+                    <span class="pos-product-icon">{product.name.slice(0,1).toUpperCase()}</span><strong>{product.name}</strong><small>{product.sku}</small><b>{money(product.unit_price)}</b><em>{availableFor(product.id)} available</em>
+                  </button>
+                {/each}
+              </div>
+            </article>
+            <article class="panel pos-checkout">
+              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => posCart = []} disabled={!posCart.length}>Clear cart</button></div>
+              <label class="pos-customer">Customer profile (optional)<select bind:value={posCustomerId}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
+              {#if posCart.length}
+                <div class="cart-lines">
+                  {#each posCart as line}
+                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => posCart = posCart.filter(item => item.product_id !== line.product_id)}>×</button></div>
+                  {/each}
+                </div>
+              {:else}
+                <div class="empty-state small"><span>▣</span><strong>Your cart is empty</strong><p>Select products or scan a barcode to begin.</p></div>
+              {/if}
+              <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
+              <form class="payment-form" onsubmit={checkoutPOS}>
+                <div class="payment-heading"><strong>Payment</strong><button type="button" class="text-button" onclick={addPaymentLine} disabled={!posShift}>＋ Split payment</button></div>
+                <div class="provider-payment">
+                  <label>M-Pesa phone number<input bind:value={mpesaPhone} inputmode="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" /></label>
+                  <div class="provider-actions">
+                    <button type="button" class="btn secondary" onclick={startMpesaPayment} disabled={busy || !posShift || !posCart.length}>Send M-Pesa STK Push</button>
+                    {#if paymentIntentId}<button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check M-Pesa</button><span class="status-pill">{providerPaymentStatus}</span>{/if}
+                    <button type="button" class="btn secondary" onclick={startCardPayment} disabled={busy || !posShift || !posCart.length}>Pay by card</button>
+                    {#if cardIntentId}<button type="button" class="btn secondary" onclick={checkCardPayment} disabled={busy}>Check card</button><span class="status-pill">{cardPaymentStatus}</span>{/if}
+                  </div>
+                  <p class="payment-hint">M-Pesa checkout is confirmed by the Daraja callback before the sale can use the payment intent.</p>
+                </div>
+                {#each posPayments as payment, i}
+                  <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><input aria-label="Payment reference" bind:value={payment.reference} placeholder="Reference (optional)" /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
+                {/each}
+                <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
+                <p class="payment-hint">Cash remains available. Card gateway checkout is enabled through the payment API once Stripe credentials and webhook are configured.</p>
+                <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
+              </form>
+            </article>
+          </section>
+          {#if lastReceipt}
+            <section class="panel receipt-panel" id="pos-receipt">
+              <div class="receipt-head"><div><span class="eyebrow">INVENTRA RECEIPT</span><h3>Sale #{lastReceipt.id}</h3><p>{dateLabel(lastReceipt.created_at)} · {lastReceipt.customer || 'Walk-in customer'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
+              {#each lastReceipt.receiptLines as line}<div class="receipt-line"><span>{line.name} × {line.quantity}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
+              <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
+              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
+            </section>
+          {/if}
+        {:else if view === 'finance'}
+          <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
+          <section class="metric-grid report-metrics">
+            <article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(financialSummary.revenue)}</strong><small>{financialSummary.orders} completed sales</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Cost of goods</span><span class="metric-icon blue">▦</span></div><strong>{money(financialSummary.cost_of_goods)}</strong><small>Recorded product costs</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(financialSummary.gross_profit)}</strong><small>Revenue less cost of goods</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Net profit</span><span class="metric-icon orange">∑</span></div><strong>{money(financialSummary.net_profit)}</strong><small>After {money(financialSummary.expenses)} in expenses</small></article>
+          </section>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Record an expense</h3><p>Capture rent, utilities, transport, salaries and other operating costs.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createExpense}>
+                  <div class="field-row"><label>Category<select bind:value={expenseForm.category}><option>Rent</option><option>Utilities</option><option>Transport</option><option>Salaries</option><option>Marketing</option><option>Repairs</option><option>Supplies</option><option>Taxes</option><option>Other</option></select></label><label>Amount (KES)<input type="number" min="0.01" step="0.01" bind:value={expenseForm.amount} required /></label></div>
+                  <label>Description<input bind:value={expenseForm.description} required maxlength="500" placeholder="What was this expense for?" /></label>
+                  <div class="field-row"><label>Branch (optional)<select bind:value={expenseForm.branch_id}><option value="">Business-wide</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Date<input type="date" bind:value={expenseForm.spent_at} required /></label></div>
+                  <button class="btn primary" disabled={busy}>Save expense →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can record or void expenses.</p>{/if}
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Expense summary</h3><p>{financialSummary.expense_count} active expenses in the selected reporting period.</p></div></div>
+              <div class="rank-list"><div class="rank-item"><span class="rank-number">01</span><div class="rank-copy"><strong>Operating expenses</strong><small>Not voided</small></div><b>{money(financialSummary.expenses)}</b></div><div class="rank-item"><span class="rank-number">02</span><div class="rank-copy"><strong>Net profit</strong><small>Gross profit less expenses</small></div><b>{money(financialSummary.net_profit)}</b></div><div class="rank-item"><span class="rank-number">03</span><div class="rank-copy"><strong>Customer refunds</strong><small>Recorded sales returns</small></div><b>{money(financialSummary.refunds)}</b></div></div>
+            </article>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Expense ledger</h3><p>Latest recorded business expenses.</p></div></div>
+            {#if expenses.length}
+              <div class="table-wrap"><table><thead><tr><th>Date</th><th>Category / description</th><th>Branch</th><th class="right">Amount</th><th>Status</th><th></th></tr></thead><tbody>
+                {#each expenses as expense}<tr><td>{dateLabel(expense.spent_at)}</td><td class="strong">{expense.category}<small class="sub-cell">{expense.description}</small></td><td>{expense.branch_name || 'Business-wide'}</td><td class="right strong">{money(expense.amount)}</td><td><span class="status-pill">{expense.voided_at ? 'Voided' : 'Active'}</span></td><td>{#if !expense.voided_at && (user?.role === 'owner' || user?.role === 'manager')}<button class="text-button danger-text" disabled={busy} onclick={() => voidExpense(expense.id)}>Void</button>{/if}</td></tr>{/each}
+              </tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No expenses recorded</strong><p>Expenses will appear here after you add them.</p></div>{/if}
+          </section>
+        {:else if view === 'customers'}
+          <div class="page-heading"><div><span class="eyebrow">CUSTOMER RELATIONSHIPS</span><h1>Customers</h1><p>Keep customer details, purchase history and lifetime sales in one place.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh customers</button></div>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Add customer</h3><p>Create a profile for repeat customers and business accounts.</p></div></div>
+              {#if user?.role === 'owner' || user?.role === 'manager'}
+                <form class="form-stack compact" onsubmit={createCustomer}>
+                  <label>Customer name<input bind:value={customerForm.name} required maxlength="120" placeholder="Full name or business" /></label>
+                  <div class="field-row"><label>Phone<input bind:value={customerForm.phone} placeholder="+254…" /></label><label>Email<input type="email" bind:value={customerForm.email} placeholder="customer@example.com" /></label></div>
+                  <label>Address<input bind:value={customerForm.address} placeholder="Town / address" /></label>
+                  <label>KRA PIN / Tax number<input bind:value={customerForm.tax_number} placeholder="Optional tax number" /></label>
+                  <label>Notes<textarea bind:value={customerForm.notes} rows="2" placeholder="Customer preferences or notes"></textarea></label>
+                  <button class="btn primary" disabled={busy}>Save customer →</button>
+                </form>
+              {:else}<p class="muted">Only owners and managers can create customer profiles.</p>{/if}
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Customer directory</h3><p>{customers.length} customer profiles</p></div></div>
+              {#if customers.length}
+                <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Contact</th><th class="right">Sales</th><th class="right">Lifetime spend</th><th></th></tr></thead><tbody>
+                  {#each customers as customer}<tr><td class="strong">{customer.name}<small class="sub-cell">{customer.tax_number || 'Customer'}</small></td><td>{customer.phone || '—'}<small class="sub-cell">{customer.email || ''}</small></td><td class="right">{customer.sales_count}</td><td class="right strong">{money(customer.total_spent)}</td><td><button class="text-button" onclick={() => loadCustomerSales(customer)}>History</button></td></tr>{/each}
+                </tbody></table></div>
+              {:else}<div class="empty-state small"><strong>No customers yet</strong><p>Add a customer profile to begin tracking repeat business.</p></div>{/if}
+            </article>
+          </section>
+          {#if activeCustomer}
+            <section class="panel">
+              <div class="panel-heading"><div><h3>{activeCustomer.name} · Purchase history</h3><p>{customerSales.length} transactions associated with this customer.</p></div><button class="text-button" onclick={() => { activeCustomer = null; customerSales = []; }}>Close</button></div>
+              {#if customerSales.length}
+                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Date</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each customerSales as sale}<tr><td class="strong">#{sale.id}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class="status-pill">{sale.status}</span></td></tr>{/each}</tbody></table></div>
+              {:else}<div class="empty-state small"><strong>No linked purchases</strong><p>Sales made using this customer profile will appear here.</p></div>{/if}
+            </section>
+          {/if}
+        {:else if view === 'sales'}
+          <div class="page-heading"><div><span class="eyebrow">REVENUE</span><h1>Sales</h1><p>Record transactions and keep sales history accurate.</p></div><button class="btn secondary" onclick={() => downloadCSV('sales')}>Export sales CSV ↓</button></div>
+          <section class="content-grid management-grid">
+            <article class="panel"><div class="panel-heading"><div><h3>Record a sale</h3><p>Stock is deducted automatically after a successful sale</p></div></div><form class="form-stack compact" onsubmit={createSale}><label>Branch<select bind:value={saleForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={saleForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><div class="field-row"><label>Quantity<input type="number" min="1" step="1" bind:value={saleForm.quantity} required /></label><label>Customer profile (optional)<select bind:value={saleForm.customer_id}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name}</option>{/each}</select></label></div><button class="btn primary" disabled={busy || !branches.length || !products.length}>Complete sale <span>→</span></button></form></article>
+            <article class="panel"><div class="panel-heading"><div><h3>Recent transactions</h3><p>Latest 10 sales</p></div></div>{#if sales.length}<div class="table-wrap"><table><thead><tr><th>Sale</th><th>Date</th><th class="right">Total</th><th>Status</th><th></th></tr></thead><tbody>{#each sales as sale}<tr><td class="strong">#{sale.id}<small class="sub-cell">{sale.customer || 'Walk-in'}</small></td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td>{#if sale.status === 'completed'}<button class="text-button danger-text" disabled={busy} onclick={() => voidSale(sale.id)}>Void</button>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No sales yet</strong><p>Completed sales will appear here.</p></div>{/if}</article>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Process a partial return</h3><p>Record returned items, refund method and whether the goods are put back into stock.</p></div></div>
+            {#if user?.role === 'owner' || user?.role === 'manager'}
+            <form class="form-stack compact" onsubmit={createSaleReturn}>
+              <label>Completed sale<select bind:value={returnForm.sale_id} required onchange={loadSaleReturns}><option value="">Choose sale</option>{#each sales.filter(sale => sale.status === 'completed') as sale}<option value={sale.id}>Sale #{sale.id} · {dateLabel(sale.created_at)} · {money(sale.total)}</option>{/each}</select></label>
+              {#if selectedReturnSale?.items?.length}
+                <label>Sale item<select bind:value={returnForm.sale_item_id} required>{#each selectedReturnSale.items as item}<option value={item.id}>{products.find(product => product.id === item.product_id)?.name || `Product #${item.product_id}`} · {item.quantity} sold · {money(item.unit_price)}</option>{/each}</select></label>
+                <div class="field-row"><label>Quantity to return<input type="number" min="1" max={selectedReturnSale.items.find(item => String(item.id) === String(returnForm.sale_item_id))?.quantity || 1} step="1" bind:value={returnForm.quantity} required /></label><label>Refund method<select bind:value={returnForm.refund_method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select></label></div>
+                <label>Reason<input bind:value={returnForm.reason} required maxlength="500" placeholder="Reason for return" /></label>
+                <label class="inline-check"><input type="checkbox" bind:checked={returnForm.restock} /> Put returned goods back into available stock</label>
+                <button class="btn primary" disabled={busy}>Record return →</button>
+              {:else}<p class="muted">Choose a completed sale to select items for return.</p>{/if}
+            </form>
+            {:else}<p class="muted">Only owners and managers can process returns and issue refunds.</p>{/if}
+            {#if saleReturns.length}
+              <div class="table-wrap"><table><thead><tr><th>Return</th><th>Reason</th><th>Items</th><th>Refund</th><th>Restocked</th></tr></thead><tbody>{#each saleReturns as returned}<tr><td class="strong">{returned.return_number}<small class="sub-cell">{dateLabel(returned.created_at)}</small></td><td>{returned.reason}</td><td>{returned.items.map(item => item.product_name + ' × ' + item.quantity).join(', ')}</td><td class="right strong">{money(returned.refund_amount)} · {returned.refund_method}</td><td>{returned.restocked ? 'Yes' : 'No'}</td></tr>{/each}</tbody></table></div>
+            {/if}
+          </section>
+        {:else if view === 'team'}
+          <div class="page-heading"><div><span class="eyebrow">BUSINESS ACCESS</span><h1>Team management</h1><p>Add existing Inventra users and control their access to this business.</p></div></div>
+          {#if user?.role === 'owner'}
+            <section class="content-grid management-grid">
+              <article class="panel">
+                <div class="panel-heading"><div><h3>Add a team member</h3><p>The person must already have an Inventra account.</p></div></div>
+                <form class="form-stack compact" onsubmit={addTeamMember}>
+                  <label>Account email<input type="email" bind:value={teamForm.email} required placeholder="person@example.com" /></label>
+                  <label>Business role<select bind:value={teamForm.role}><option value="staff">Staff</option><option value="manager">Manager</option></select></label>
+                  <button class="btn primary" disabled={busy}>Add member <span>→</span></button>
+                </form>
+                <p class="muted">Owners cannot be assigned through this form. Only the business owner can manage team membership.</p>
+              </article>
+              <article class="panel">
+                <div class="panel-heading"><div><h3>Business team</h3><p>{teamMembers.length} members</p></div><button class="text-button" onclick={loadTeam}>↻ Refresh</button></div>
+                {#if teamMembers.length}
+                  <div class="team-list">
+                    {#each teamMembers as member}
+                      <div class="team-member">
+                        <span class="avatar">{(member.full_name || member.email).slice(0,1).toUpperCase()}</span>
+                        <div class="team-member-copy"><strong>{member.full_name}</strong><small>{member.email}</small></div>
+                        {#if member.role === 'owner'}
+                          <span class="status-pill">Owner</span>
+                        {:else}
+                          <select aria-label={`Role for ${member.full_name}`} value={member.role} disabled={busy} onchange={(event) => updateTeamRole(member.user_id, event.currentTarget.value)}><option value="staff">Staff</option><option value="manager">Manager</option></select>
+                          <button class="text-button danger-text" disabled={busy} onclick={() => removeTeamMember(member.user_id)}>Remove</button>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                {:else}
+                  <div class="empty-state small"><strong>No team members yet</strong><p>Add an existing Inventra account to collaborate.</p></div>
+                {/if}
+              </article>
+            </section>
+          {/if}
+        {:else if view === 'activity'}
+          <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business workspace.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Recent activity</h3><p>Latest 100 recorded state-changing requests</p></div></div>
+            {#if auditEvents.length}
+              <div class="table-wrap"><table><thead><tr><th>Action</th><th>Method</th><th>Result</th><th>Date</th></tr></thead><tbody>
+                {#each auditEvents as event}
+                  <tr><td class="strong">{event.action}</td><td><code>{event.method}</code></td><td><span class:muted-status={event.status >= 400} class="status-pill">{event.status}</span></td><td>{dateLabel(event.created_at)}</td></tr>
+                {/each}
+              </tbody></table></div>
+            {:else}
+              <div class="empty-state small"><strong>No activity recorded yet</strong><p>Business changes will appear here.</p></div>
+            {/if}
+          </section>
+        {:else if view === 'reports'}
+          <div class="page-heading"><div><span class="eyebrow">BUSINESS PERFORMANCE</span><h1>Reports</h1><p>Understand revenue, profit and inventory health.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh reports</button></div>
+          <section class="metric-grid report-metrics"><article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>Completed sales in date range</small></article><article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(summary.totals?.profit)}</strong><small>Revenue less recorded cost</small></article><article class="metric-card"><div class="metric-top"><span>Orders</span><span class="metric-icon blue">▤</span></div><strong>{summary.totals?.orders || 0}</strong><small>Completed transactions</small></article><article class="metric-card"><div class="metric-top"><span>Average order</span><span class="metric-icon orange">∅</span></div><strong>{money(summary.totals?.avg_order_value)}</strong><small>Average transaction value</small></article></section>
+          <section class="content-grid"><article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Ranked by revenue</p></div></div>{#if topProducts.length}<div class="rank-list">{#each topProducts as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>{:else}<div class="empty-state small"><strong>No sales data yet</strong><p>Top products appear after sales are recorded.</p></div>{/if}</article><article class="panel"><div class="panel-heading"><div><h3>Low-stock report</h3><p>Replenishment suggestions</p></div></div>{#if lowStock.length}<div class="attention-list">{#each lowStock as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · Suggested +{item.suggested_reorder}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>{:else}<div class="healthy-state"><span>✓</span><strong>Stock is healthy</strong><p>No reorder alerts at this time.</p></div>{/if}</article></section>
+        {/if}
+        {#if loading}<div class="loading-line"><span></span>Updating workspace data…</div>{/if}
+        <footer class="page-footer"><span>Inventra · Inventory workspace</span><span>Secure business access</span></footer>
+      </div>
+    </main>
+  </div>
+{/if}

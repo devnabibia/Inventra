@@ -1,0 +1,75 @@
+package main
+
+import (
+	"testing"
+)
+
+func TestSupplierPurchaseOrderReceivingLifecycle(t *testing.T) {
+	c := newTestClient(t, "")
+	var branch Branch
+	var product Product
+	var supplier Supplier
+	c.expect(201, "POST", "/branches", m{"code":"PO-BR","name":"Purchasing branch"}, &branch)
+	c.expect(201, "POST", "/products", m{"sku":"PO-TEA","name":"Tea","unit_price":5,"cost_price":3}, &product)
+	c.expect(201, "POST", "/suppliers", m{"name":"Tea Wholesalers","phone":"0700000000"}, &supplier)
+	if supplier.Name != "Tea Wholesalers" || !supplier.IsActive { t.Fatalf("unexpected supplier: %+v", supplier) }
+
+	var order PurchaseOrder
+	c.expect(201, "POST", "/purchase-orders", m{
+		"supplier_id":supplier.ID, "branch_id":branch.ID,
+		"items":[]m{{"product_id":product.ID,"quantity":10,"unit_cost":2.75}},
+	}, &order)
+	if order.Status!="draft" || order.Subtotal!=27.5 || len(order.Items)!=1 { t.Fatalf("unexpected draft PO: %+v",order) }
+	if order.Items[0].QuantityReceived!=0 { t.Fatalf("new PO has received quantity: %+v",order.Items[0]) }
+
+	c.expect(200,"POST","/purchase-orders/"+itoa(order.ID)+"/submit",nil,&order)
+	if order.Status!="ordered" { t.Fatalf("submit status=%s",order.Status) }
+	c.expect(409,"POST","/purchase-orders/"+itoa(order.ID)+"/submit",nil,nil)
+
+	// A receipt larger than the outstanding quantity must fail without stock changes.
+	c.expect(409,"POST","/purchase-orders/"+itoa(order.ID)+"/receive",m{
+		"items":[]m{{"item_id":order.Items[0].ID,"quantity":11}},
+	},nil)
+	var stock []StockOut
+	c.expect(200,"GET","/stock?branch_id="+itoa(branch.ID),nil,&stock)
+	if len(stock)!=0 { t.Fatalf("failed receipt changed stock: %+v",stock) }
+
+	c.expect(200,"POST","/purchase-orders/"+itoa(order.ID)+"/receive",m{
+		"reference":"GRN-001","items":[]m{{"item_id":order.Items[0].ID,"quantity":6}},
+	},&order)
+	if order.Status!="partially_received" || order.Items[0].QuantityReceived!=6 { t.Fatalf("partial receipt wrong: %+v",order) }
+	c.expect(200,"GET","/stock?branch_id="+itoa(branch.ID),nil,&stock)
+	if len(stock)!=1 || stock[0].Quantity!=6 { t.Fatalf("stock after partial receipt: %+v",stock) }
+
+	// Duplicate order-line IDs in one receipt are rejected.
+	c.expect(422,"POST","/purchase-orders/"+itoa(order.ID)+"/receive",m{
+		"items":[]m{{"item_id":order.Items[0].ID,"quantity":1},{"item_id":order.Items[0].ID,"quantity":1}},
+	},nil)
+	c.expect(200,"POST","/purchase-orders/"+itoa(order.ID)+"/receive",m{
+		"reference":"GRN-002","items":[]m{{"item_id":order.Items[0].ID,"quantity":4}},
+	},&order)
+	if order.Status!="received" || order.Items[0].QuantityReceived!=10 { t.Fatalf("final receipt wrong: %+v",order) }
+	c.expect(200,"GET","/stock?branch_id="+itoa(branch.ID),nil,&stock)
+	if len(stock)!=1 || stock[0].Quantity!=10 { t.Fatalf("final stock wrong: %+v",stock) }
+	c.expect(409,"POST","/purchase-orders/"+itoa(order.ID)+"/receive",m{
+		"items":[]m{{"item_id":order.Items[0].ID,"quantity":1}},
+	},nil)
+
+	// Orders with receipts cannot be cancelled; a clean draft can.
+	c.expect(409,"POST","/purchase-orders/"+itoa(order.ID)+"/cancel",nil,nil)
+	var draft PurchaseOrder
+	c.expect(201,"POST","/purchase-orders",m{
+		"supplier_id":supplier.ID,"branch_id":branch.ID,
+		"items":[]m{{"product_id":product.ID,"quantity":2,"unit_cost":3}},
+	},&draft)
+	c.expect(200,"POST","/purchase-orders/"+itoa(draft.ID)+"/cancel",nil,&draft)
+	if draft.Status!="cancelled" { t.Fatalf("cancel status=%s",draft.Status) }
+
+	var listed []PurchaseOrder
+	c.expect(200,"GET","/purchase-orders?status=received",nil,&listed)
+	if len(listed)!=1 || listed[0].ID!=order.ID { t.Fatalf("purchase order filter wrong: %+v",listed) }
+	var suppliers []Supplier
+	c.expect(200,"GET","/suppliers?q=Wholesalers",nil,&suppliers)
+	if len(suppliers)!=1 || suppliers[0].ID!=supplier.ID { t.Fatalf("supplier search wrong: %+v",suppliers) }
+	c.expect(422,"POST","/suppliers",m{"name":" "},nil)
+}

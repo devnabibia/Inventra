@@ -96,12 +96,11 @@ type dbtx interface {
 
 type scanner interface{ Scan(dest ...any) error }
 
-func withTx(db *sql.DB, fn func(tx *sql.Tx) error) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
+func withTx(db *database, fn func(tx dbtx) error) error {
+	tx, err := db.DB.Begin()
+	if err != nil { return err }
+	wrapped := &databaseTx{Tx: tx, dialect: db.dialect}
+	if err := fn(wrapped); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -166,16 +165,21 @@ func (s *setter) add(col string, v any) {
 	s.args = append(s.args, v)
 }
 
-func (s *setter) apply(q dbtx, table string, id int64) error {
+func (s *setter) apply(q dbtx, table string, id, tenantID int64) error {
 	if len(s.cols) == 0 {
 		return nil
 	}
-	_, err := q.Exec("UPDATE "+table+" SET "+strings.Join(s.cols, ", ")+" WHERE id = ?",
-		append(s.args, id)...)
+	_, err := q.Exec("UPDATE "+table+" SET "+strings.Join(s.cols, ", ")+" WHERE id = ? AND tenant_id = ?",
+		append(s.args, id, tenantID)...)
 	return err
 }
 
 // ---------------------------------------------------------------- money & time
+
+func boolInt(v bool) int {
+	if v { return 1 }
+	return 0
+}
 
 // Money is stored as integer cents to avoid floating-point drift in sums.
 func toCents(f float64) int64 { return int64(math.Round(f * 100)) }

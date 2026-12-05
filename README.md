@@ -1,46 +1,166 @@
-# Inventory Management API (Go)
+# Inventra
 
-Multi-branch inventory: stock tracking, sales, products, branches, reporting.
-Standard library `net/http` (Go 1.22 routing) + SQLite (`mattn/go-sqlite3`, needs a C compiler).
+**Smarter Inventory. Better Business.**
+
+Inventra is a Go-based, multi-branch inventory and sales platform for small and growing businesses. It provides a reliable stock ledger, transactional sales, branch transfers and business reports.
+
+## Current capabilities
+
+- Branch and product management
+- Product search, categories, pagination and soft deletion
+- Stock receiving, manager-controlled adjustments and inter-branch transfers
+- Stock movement ledger for traceability and physical stocktakes with variance reconciliation
+- Supplier directory, purchase orders, partial goods receiving and automatic stock updates
+- POS checkout with cashier shifts, split tender, payment references and printable receipts
+- Customer profiles linked to sales, purchase history and lifetime spending totals
+- Partial sales returns, recorded refunds and optional stock restoration
+- Expense ledger, gross/net profit summary and voided-expense controls
+- CSV exports for sales, stock and expenses
+- Oversell protection with transactional stock deductions
+- Sales summaries, top products, branch performance, low-stock alerts and inventory valuation
+- Svelte 5 dashboard
+- Business registration, bearer sessions, roles and tenant-scoped data access
+
+## Technology
+
+- Svelte 5 + Vite dashboard in [`web/`](web/README.md)
+- Go (version declared in [go.mod](go.mod))
+- `net/http` with method-aware routing
+- SQLite for local development and PostgreSQL for hosted deployments (`github.com/lib/pq`)
+- Docker multi-stage build
+
+Money is stored as integer cents. Sales retain the unit price and cost at the time of sale, so historical reports are not changed by later product edits.
+
+## Run locally
+
+Start the API in one terminal and the dashboard in another:
 
 ```bash
-go run .                 # http://localhost:8080
-go test -race ./...
+go run .
+cd web
+npm install
+npm run dev
 ```
 
-| Env | Default | Meaning |
-|---|---|---|
-| `ADDR` | `:8080` | listen address |
-| `DB_PATH` | `inventory.db` | SQLite file |
-| `API_KEY` | _(unset)_ | if set, send `X-API-Key` on every request except `/health` |
+Open `http://localhost:5173`. The Vite proxy forwards `/api` requests to the Go API on port 8080.
 
-## Endpoints
+Run backend checks:
+
+```bash
+go mod download
+go test -race ./...
+go run .
+```
+
+The API listens on `http://localhost:8080` by default.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ADDR` | `:8080` | HTTP listen address |
+| `DATABASE_URL` | empty | Optional PostgreSQL connection URL; when set, PostgreSQL replaces SQLite |
+| `DB_PATH` | `inventory.db` | SQLite database path when `DATABASE_URL` is empty |
+| `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests |
+| `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API |
+| `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
+
+For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
+
+## Run with Docker Compose
+
+```bash
+cp .env.example .env
+# Edit .env and replace API_KEY with a unique random value (32+ characters).
+docker compose up --build -d
+docker compose ps
+docker compose logs -f inventra
+```
+
+The Compose configuration stores the SQLite database in a named Docker volume, enables production-mode API-key validation and includes a health check. The API is available at `http://localhost:8080` unless `TOUCHIN_PORT` is changed in `.env` (the variable name is retained for compatibility).
+
+Stop the service without deleting its database:
+
+```bash
+docker compose down
+```
+
+To remove the database as well, explicitly run `docker compose down -v`. This permanently deletes the named data volume.
+
+## Run with Docker directly
+
+```bash
+docker build -t inventra .
+docker run --rm -p 8080:8080 -v inventra-data:/data \
+  -e APP_ENV=production \
+  -e API_KEY="replace-with-a-unique-random-secret-of-32-characters-or-more" \
+  inventra
+```
+
+The service refuses to start in production mode with a missing or weak key. The `/health` endpoint checks database connectivity and returns HTTP 503 when the database is unavailable.
+
+Check service health:
+
+```bash
+curl http://localhost:8080/health
+```
+
+For legacy default-tenant requests, send the key as `X-API-Key`. For business accounts, send `Authorization: Bearer <token>`. Do not commit `.env` or share credentials in screenshots, logs or source control.
+
+## API overview
 
 | Area | Endpoints |
 |---|---|
+| Health | `GET /health` |
+| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` |
 | Branches | `POST/GET /branches`, `GET/PATCH /branches/{id}` |
-| Products | `POST/GET /products`, `GET/PATCH/DELETE /products/{id}` (DELETE = soft) |
-| Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements` |
-| Sales | `POST/GET /sales`, `GET /sales/{id}`, `POST /sales/{id}/void` |
-| Reports | `/reports/sales-summary`, `top-products`, `branch-performance`, `low-stock`, `inventory-valuation` |
+| Products | `POST/GET /products`, `GET/PATCH/DELETE /products/{id}` |
+| Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements`, `/stocktakes` |
+| Purchasing | `/suppliers`, `/purchase-orders`, submit, receive and cancel actions |
+| Customers | `/customers`, `/customers/{id}/sales` |
+| Sales / POS | `POST/GET /sales`, `GET /sales/{id}`, `POST /sales/{id}/void`, `POST/GET /sales/{id}/returns`, POS shift routes |
+| Finance | `/expenses`, `/reports/financial-summary` |
+| Reports / exports | Existing sales, product, branch and stock reports; `/exports/sales.csv`, `/exports/stock.csv`, `/exports/expenses.csv` |
 
-List endpoints take `limit`/`offset`. Date filters (`date_from`, `date_to`) accept RFC 3339 or `YYYY-MM-DD`;
-a plain-date `date_to` includes that whole day. Errors are `{"error": "..."}`.
+List endpoints support `limit` and `offset`. Date filters accept RFC 3339 timestamps or `YYYY-MM-DD`; a date-only `date_to` includes the full day. JSON errors use the shape `{"error":"..."}`.
 
-## Example
+## Authentication and tenant isolation
 
-```bash
-curl -XPOST :8080/branches -d '{"code":"NBO","name":"Nairobi"}'
-curl -XPOST :8080/products -d '{"sku":"A1","name":"Widget","unit_price":10.10,"cost_price":6.05,"reorder_level":5}'
-curl -XPOST :8080/stock/receive -d '{"branch_id":1,"product_id":1,"quantity":20}'
-curl -XPOST :8080/sales -d '{"branch_id":1,"items":[{"product_id":1,"quantity":3}]}'
-curl ':8080/reports/sales-summary?group_by=month'
-```
+Registration creates a business tenant, an owner membership and a bearer session in one database transaction. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; session tokens are random values and only their SHA-256 hashes are stored in the selected database. Sessions expire after 30 days.
 
-## Design notes
-- **No overselling:** decrements are one conditional `UPDATE ... WHERE quantity >= n` inside a transaction,
-  backed by a `CHECK (quantity >= 0)`. A sale with any short line is rolled back entirely.
-- **Ledger:** every stock change writes a row to `stock_movements`.
-- **Money** is stored as integer cents, so sums never drift; the API exposes decimals.
-- **Sales snapshot** the price and cost at sale time, so later price edits don't rewrite history or profit.
-- SQLite runs with one connection (single writer, WAL, immediate transactions).
+Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. Owner and manager memberships can manage branches and products. Staff memberships can receive stock and process sales; owners and managers control supplier purchasing, stock adjustments and transfers, stocktake application, customer administration, expenses and returns. Read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
+
+When `DATABASE_URL` is set, Inventra connects to PostgreSQL and expects the committed SQL migrations in `migrations/` to have been applied first. Without it, Inventra uses SQLite and runs the additive local schema migration automatically. Existing SQLite data is not automatically copied to PostgreSQL; migrate it with a reviewed export/import before switching a live installation. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins.
+
+**Catalog uniqueness:** PostgreSQL enforces branch-code and product-SKU uniqueness per tenant. Existing SQLite installations are upgraded with a data-preserving table rebuild; IDs and catalog records are retained.
+
+**Payments:** POS supports Safaricom Daraja STK Push and Stripe Checkout through server-side integrations. M-Pesa callbacks and Stripe-signed webhooks are verified before a provider payment intent can be attached to a sale. These integrations remain disabled until the required provider credentials and public callback/webhook URLs are configured in the backend environment. Never add provider secrets to the frontend.
+
+**Offline POS:** the dashboard caches its application shell and stores checkout submissions in IndexedDB when the network is unavailable. Reconnect sync uses tenant-scoped idempotency keys so retries do not create duplicate sales. Offline orders remain explicitly pending until the API accepts them; they can still be rejected if stock has changed or the cashier shift is no longer open. An offline device cannot confirm a remote payment, so complete M-Pesa/card payments online before syncing a sale.
+
+Multi-currency support is not implemented.
+
+The legacy API key remains available for the original default tenant during migration. Keep `DATABASE_URL` server-side only; never place a database password or privileged connection string in the Svelte frontend. Treat it as a powerful administrator credential; do not distribute it to normal business users. Use HTTPS outside local development and never expose an instance with an empty API key.
+
+
+
+### Optional payment provider configuration
+
+Set these values in Render's environment settings. Do not paste credentials into GitHub, the frontend, or chat.
+
+| Variable | Purpose |
+|---|---|
+| `MPESA_ENV` | `sandbox` (default) or `production` |
+| `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET` | Safaricom Daraja app credentials |
+| `MPESA_SHORTCODE`, `MPESA_PASSKEY` | Paybill/till shortcode and STK passkey |
+| `MPESA_CALLBACK_BASE_URL` | Public HTTPS backend origin, e.g. `https://inventra-api-ik25.onrender.com` |
+| `MPESA_CALLBACK_TOKEN` | Long random secret path segment for the Daraja callback |
+| `STRIPE_SECRET_KEY` | Stripe secret API key |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret for the `checkout.session.completed` webhook |
+| `STRIPE_SUCCESS_URL`, `STRIPE_CANCEL_URL` | HTTPS URLs in the dashboard for checkout return/cancel |
+
+Register the Daraja callback as `{MPESA_CALLBACK_BASE_URL}/payments/mpesa/callback/{MPESA_CALLBACK_TOKEN}`. Register the Stripe webhook at `{API_BASE}/payments/stripe/webhook` for `checkout.session.completed`. Provider payments are only usable for POS sales after their server-side callback/webhook confirms payment and the cashier checks the payment status.
+
+## Quality checks
+
+GitHub Actions runs race-enabled tests and a compile check on pushes and pull requests. HTTP responses include baseline security headers.

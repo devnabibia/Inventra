@@ -1,0 +1,55 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+)
+
+func TestSaleIdempotencyPreventsDuplicateOfflineRetries(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "idempotency.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+	reg := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+		"business_name":"Idempotency Store","full_name":"Cashier",
+		"email":"idempotency@example.test","password":"long-test-password",
+	}, "")
+	if reg.Code != http.StatusCreated { t.Fatalf("register: %d %s", reg.Code, reg.Body.String()) }
+	var account struct { Token string `json:"token"` }
+	if err := json.Unmarshal(reg.Body.Bytes(), &account); err != nil { t.Fatal(err) }
+
+	call := func(method,path string, body any, key string) *httptest.ResponseRecorder {
+		raw,_:=json.Marshal(body)
+		req:=httptest.NewRequest(method,path,bytes.NewReader(raw))
+		req.Header.Set("Authorization","Bearer "+account.Token)
+		req.Header.Set("Content-Type","application/json")
+		if key!="" { req.Header.Set("Idempotency-Key",key) }
+		rec:=httptest.NewRecorder(); handler.ServeHTTP(rec,req); return rec
+	}
+	branchResp:=call("POST","/branches",map[string]any{"code":"MAIN","name":"Main"},"")
+	if branchResp.Code!=http.StatusCreated { t.Fatalf("branch: %d %s",branchResp.Code,branchResp.Body.String()) }
+	var branch Branch; _=json.Unmarshal(branchResp.Body.Bytes(),&branch)
+	productResp:=call("POST","/products",map[string]any{"sku":"SKU-1","name":"Product","unit_price":10},"")
+	if productResp.Code!=http.StatusCreated { t.Fatalf("product: %d %s",productResp.Code,productResp.Body.String()) }
+	var product Product; _=json.Unmarshal(productResp.Body.Bytes(),&product)
+	stockResp:=call("POST","/stock/receive",map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity":5},"")
+	if stockResp.Code!=http.StatusCreated { t.Fatalf("stock: %d %s",stockResp.Code,stockResp.Body.String()) }
+
+	payload:=map[string]any{"branch_id":branch.ID,"items":[]any{map[string]any{"product_id":product.ID,"quantity":2}}}
+	first:=call("POST","/sales",payload,"offline-checkout-1")
+	if first.Code!=http.StatusCreated { t.Fatalf("first checkout: %d %s",first.Code,first.Body.String()) }
+	var firstSale Sale; _=json.Unmarshal(first.Body.Bytes(),&firstSale)
+	second:=call("POST","/sales",payload,"offline-checkout-1")
+	if second.Code!=http.StatusOK { t.Fatalf("retry: %d %s",second.Code,second.Body.String()) }
+	var secondSale Sale; _=json.Unmarshal(second.Body.Bytes(),&secondSale)
+	if firstSale.ID!=secondSale.ID { t.Fatalf("retry created a second sale: first=%d second=%d",firstSale.ID,secondSale.ID) }
+	var tenantID int64
+	if err:=db.QueryRow("SELECT tenant_id FROM branches WHERE id=?",branch.ID).Scan(&tenantID); err!=nil { t.Fatal(err) }
+	var remaining int64
+	if err:=db.QueryRow("SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?",tenantID,branch.ID,product.ID).Scan(&remaining); err!=nil { t.Fatal(err) }
+	if remaining!=3 { t.Fatalf("stock after retry=%d, want 3",remaining) }
+}
