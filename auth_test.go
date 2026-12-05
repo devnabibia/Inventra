@@ -77,3 +77,18 @@ func TestAuthRoutesDoNotRequireLegacyAPIKey(t *testing.T) {
 	handler.ServeHTTP(inventoryResp,inventory)
 	if inventoryResp.Code != http.StatusUnauthorized { t.Fatalf("inventory endpoint without API key status=%d",inventoryResp.Code) }
 }
+
+func TestAuthAttemptLimiterCapsRequestsPerIP(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "rate-limit.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	s := newServer(db, "")
+	req := httptest.NewRequest("POST", "/auth/login", nil)
+	req.RemoteAddr = "203.0.113.8:4321"
+	for i := 0; i < 10; i++ {
+		if !s.allowAuthAttempt(req, 10) { t.Fatalf("attempt %d unexpectedly limited", i+1) }
+	}
+	if s.allowAuthAttempt(req, 10) { t.Fatal("11th login attempt should be rate limited") }
+	req.RemoteAddr = "203.0.113.9:4321"
+	if !s.allowAuthAttempt(req, 10) { t.Fatal("a separate client IP should have its own window") }
+}
