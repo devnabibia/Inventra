@@ -49,7 +49,8 @@ jobs:
             migrations/003_stock_upsert_compatibility.sql \
             migrations/004_default_tenant_seed.sql \
             migrations/005_audit_events.sql \
-            migrations/006_session_tenant_binding.sql
+            migrations/006_session_tenant_binding.sql \
+            migrations/007_legacy_session_tenant_default.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
@@ -62,6 +63,7 @@ jobs:
             secured_tables integer;
             required_constraints integer;
             default_tenant integer;
+            session_tenant_trigger integer;
           BEGIN
             SELECT count(*) INTO secured_tables
             FROM pg_class c
@@ -90,6 +92,12 @@ jobs:
             );
             IF required_constraints <> 8 THEN
               RAISE EXCEPTION 'Expected 8 tenant/stock constraints, found %', required_constraints;
+            END IF;
+
+            SELECT count(*) INTO session_tenant_trigger
+            FROM pg_trigger WHERE tgname = 'sessions_fill_tenant_id' AND NOT tgisinternal;
+            IF session_tenant_trigger <> 1 THEN
+              RAISE EXCEPTION 'Session tenant compatibility trigger is missing';
             END IF;
 
             SELECT count(*) INTO default_tenant
