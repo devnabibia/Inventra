@@ -61,6 +61,18 @@ func TestPOSShiftAndSplitPaymentFlow(t *testing.T) {
 		"items":[]any{map[string]any{"product_id":product.ID,"quantity":1}},
 		"payments":[]any{map[string]any{"method":"card","amount":1.00}},
 	}, http.StatusUnprocessableEntity, nil)
+	// A failed payment validation must roll back the sale and stock movement.
+	var afterBadPayment []StockOut
+	do("GET", "/stock?branch_id="+itoa(branch.ID), nil, http.StatusOK, &afterBadPayment)
+	if len(afterBadPayment) != 1 || afterBadPayment[0].Quantity != 8 { t.Fatalf("stock changed after rejected payment: %+v", afterBadPayment) }
+	var otherBranch Branch
+	do("POST", "/branches", map[string]any{"code":"POS-2","name":"Other POS Branch"}, http.StatusCreated, &otherBranch)
+	// A cashier shift cannot be reused to sell from a different branch.
+	do("POST", "/sales", map[string]any{
+		"branch_id":otherBranch.ID, "shift_id":shift.ID,
+		"items":[]any{map[string]any{"product_id":product.ID,"quantity":1}},
+		"payments":[]any{map[string]any{"method":"cash","amount":10.10}},
+	}, http.StatusConflict, nil)
 	var closed CashierShift
 	do("POST", "/pos/shifts/"+itoa(shift.ID)+"/close", map[string]any{"closing_count":2010.50}, http.StatusOK, &closed)
 	if closed.ExpectedCash != 2005.20 || closed.Difference == nil || *closed.Difference < 5.29 || *closed.Difference > 5.31 { t.Fatalf("cash reconciliation wrong: %+v", closed) }
