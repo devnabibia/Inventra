@@ -205,6 +205,12 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /pos/shifts", wrap(s.openCashierShift))
 	mux.HandleFunc("POST /pos/shifts/{id}/close", wrap(s.closeCashierShift))
 
+	mux.HandleFunc("POST /payments/mpesa/stkpush", wrap(s.startMpesaSTK))
+	mux.HandleFunc("POST /payments/mpesa/callback/{token}", wrap(s.mpesaCallback))
+	mux.HandleFunc("POST /payments/card/checkout", wrap(s.startCardCheckout))
+	mux.HandleFunc("POST /payments/stripe/webhook", wrap(s.stripeWebhook))
+	mux.HandleFunc("GET /payments/{id}", wrap(s.getPaymentIntent))
+
 	mux.HandleFunc("POST /sales", wrap(s.createSale))
 	mux.HandleFunc("GET /sales", wrap(s.listSales))
 	mux.HandleFunc("GET /sales/{id}", wrap(s.getSaleH))
@@ -278,7 +284,8 @@ func (s *Server) corsMW(next http.Handler) http.Handler {
 
 func (s *Server) authMW(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || strings.HasPrefix(r.URL.Path, "/auth/") {
+		if r.URL.Path == "/health" || strings.HasPrefix(r.URL.Path, "/auth/") ||
+			strings.HasPrefix(r.URL.Path, "/payments/mpesa/callback/") || r.URL.Path == "/payments/stripe/webhook" {
 			next.ServeHTTP(w, r)
 			return
 		}
