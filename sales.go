@@ -37,7 +37,7 @@ func scanSale(sc scanner) (*Sale, error) {
 }
 
 // loadItems attaches line items to the given sales with a single query.
-func loadItems(q dbtx, sales []*Sale) error {
+func loadItems(q dbtx, tenantID int64, sales []*Sale) error {
 	if len(sales) == 0 {
 		return nil
 	}
@@ -58,7 +58,7 @@ func loadItems(q dbtx, sales []*Sale) error {
 		x.item.UnitPrice, x.item.UnitCost = money(price), money(cost)
 		return x, err
 	}, `SELECT sale_id, product_id, quantity, unit_price_cents, unit_cost_cents
-		FROM sale_items WHERE sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, args...)
+		FROM sale_items WHERE tenant_id = ? AND sale_id IN (`+placeholders(len(args))+`) ORDER BY id`, append([]any{tenantID}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -68,15 +68,15 @@ func loadItems(q dbtx, sales []*Sale) error {
 	return nil
 }
 
-func getSale(q dbtx, id int64) (*Sale, error) {
-	s, err := scanSale(q.QueryRow(`SELECT `+saleCols+` FROM sales WHERE id = ?`, id))
+func getSale(q dbtx, id, tenantID int64) (*Sale, error) {
+	s, err := scanSale(q.QueryRow(`SELECT `+saleCols+` FROM sales WHERE id = ? AND tenant_id = ?`, id, tenantID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusNotFound, "sale %d not found", id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s, loadItems(q, []*Sale{s})
+	return s, loadItems(q, tenantID, []*Sale{s})
 }
 
 func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
@@ -110,11 +110,11 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 	var saleID int64
 	// Everything happens in one transaction: if any line lacks stock, nothing is saved.
 	err := withTx(s.db, func(tx *sql.Tx) error {
-		if _, err := activeBranch(tx, in.BranchID); err != nil {
+		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`INSERT INTO sales(branch_id, customer, created_at) VALUES (?, ?, ?)`,
-			in.BranchID, in.Customer, ts(time.Now()))
+		res, err := tx.Exec(`INSERT INTO sales(branch_id, customer, created_at, tenant_id) VALUES (?, ?, ?, ?)`,
+			in.BranchID, in.Customer, ts(time.Now()), tenantIDFromRequest(r))
 		if err != nil {
 			return err
 		}
@@ -123,26 +123,26 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		var total int64
 		for _, pid := range order {
 			n := qty[pid]
-			p, err := activeProduct(tx, pid)
+			p, err := activeProduct(tx, pid, tenantIDFromRequest(r))
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO sale_items(sale_id, product_id, quantity, unit_price_cents, unit_cost_cents)
-				VALUES (?, ?, ?, ?, ?)`, saleID, pid, n, p.unitCents, p.costCents); err != nil {
+			if _, err := tx.Exec(`INSERT INTO sale_items(sale_id, product_id, quantity, unit_price_cents, unit_cost_cents, tenant_id)
+				VALUES (?, ?, ?, ?, ?, ?)`, saleID, pid, n, p.unitCents, p.costCents, tenantIDFromRequest(r)); err != nil {
 				return err
 			}
-			if _, err := changeStock(tx, in.BranchID, pid, -n, "sale", fmt.Sprintf("SALE-%d", saleID), nil); err != nil {
+			if _, err := changeStock(tx, tenantIDFromRequest(r), in.BranchID, pid, -n, "sale", fmt.Sprintf("SALE-%d", saleID), nil); err != nil {
 				return err
 			}
 			total += n * p.unitCents
 		}
-		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ?`, total, saleID)
+		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ? AND tenant_id = ?`, total, saleID, tenantIDFromRequest(r))
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	sale, err := getSale(s.db, saleID)
+	sale, err := getSale(s.db, saleID, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -159,6 +159,7 @@ func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	wh.optID("branch_id", branchID)
 	if status != "" {
 		wh.add("status = ?", status)
@@ -170,7 +171,7 @@ func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := loadItems(s.db, sales); err != nil {
+	if err := loadItems(s.db, tenantIDFromRequest(r), sales); err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, sales)
@@ -181,7 +182,7 @@ func (s *Server) getSaleH(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	sale, err := getSale(s.db, id)
+	sale, err := getSale(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
@@ -195,12 +196,12 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	err = withTx(s.db, func(tx *sql.Tx) error {
-		sale, err := getSale(tx, id)
+		sale, err := getSale(tx, id, tenantIDFromRequest(r))
 		if err != nil {
 			return err
 		}
 		// The status guard makes a double-void impossible even under concurrency.
-		res, err := tx.Exec(`UPDATE sales SET status = 'voided' WHERE id = ? AND status = 'completed'`, id)
+		res, err := tx.Exec(`UPDATE sales SET status = 'voided' WHERE id = ? AND tenant_id = ? AND status = 'completed'`, id, tenantIDFromRequest(r))
 		if err != nil {
 			return err
 		}
@@ -208,7 +209,7 @@ func (s *Server) voidSale(w http.ResponseWriter, r *http.Request) error {
 			return errf(http.StatusConflict, "sale %d is already voided", id)
 		}
 		for _, it := range sale.Items {
-			if _, err := changeStock(tx, sale.BranchID, it.ProductID, it.Quantity, "void", fmt.Sprintf("SALE-%d", id), nil); err != nil {
+			if _, err := changeStock(tx, tenantIDFromRequest(r), sale.BranchID, it.ProductID, it.Quantity, "void", fmt.Sprintf("SALE-%d", id), nil); err != nil {
 				return err
 			}
 		}
