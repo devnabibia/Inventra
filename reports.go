@@ -48,6 +48,7 @@ func (s *Server) salesSummary(w http.ResponseWriter, r *http.Request) error {
 		format = "%Y-%m"
 	}
 	var wh where
+	wh.add("s.tenant_id = ? AND si.tenant_id = ?", tenantIDFromRequest(r), tenantIDFromRequest(r))
 	wh.add("s.status = 'completed'")
 	wh.add("s.created_at >= ? AND s.created_at < ?", lo, hi)
 	wh.optID("s.branch_id", branchID)
@@ -108,6 +109,7 @@ func (s *Server) topProducts(w http.ResponseWriter, r *http.Request) error {
 	}[by] // whitelisted expression, never user input
 
 	var wh where
+	wh.add("s.tenant_id = ? AND si.tenant_id = ? AND p.tenant_id = ?", tenantIDFromRequest(r), tenantIDFromRequest(r), tenantIDFromRequest(r))
 	wh.add("s.status = 'completed'")
 	wh.add("s.created_at >= ? AND s.created_at < ?", lo, hi)
 	wh.optID("s.branch_id", branchID)
@@ -154,7 +156,7 @@ func (s *Server) branchPerformance(w http.ResponseWriter, r *http.Request) error
 	}, `SELECT b.id, b.code, b.name, COUNT(DISTINCT s.id), `+revExpr+`, `+cogsExpr+`
 		FROM branches b
 		LEFT JOIN sales s ON s.branch_id = b.id AND s.status = 'completed'
-			AND s.created_at >= ? AND s.created_at < ?
+			AND s.created_at >= ? AND s.created_at < ? AND s.tenant_id = b.tenant_id
 		LEFT JOIN sale_items si ON si.sale_id = s.id
 		GROUP BY b.id ORDER BY `+revExpr+` DESC, b.name`, lo, hi)
 	if err != nil {
@@ -181,6 +183,7 @@ func (s *Server) lowStock(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("s.tenant_id = ? AND p.tenant_id = ? AND b.tenant_id = ?", tenantIDFromRequest(r), tenantIDFromRequest(r), tenantIDFromRequest(r))
 	wh.add("s.quantity <= p.reorder_level")
 	wh.add("p.is_active = 1")
 	wh.optID("b.id", branchID)
@@ -233,9 +236,9 @@ func (s *Server) inventoryValuation(w http.ResponseWriter, r *http.Request) erro
 			COALESCE(SUM(s.quantity * p.cost_price_cents), 0),
 			COALESCE(SUM(s.quantity * p.unit_price_cents), 0)
 		FROM branches b
-		LEFT JOIN stock s ON s.branch_id = b.id
-		LEFT JOIN products p ON p.id = s.product_id
-		GROUP BY b.id ORDER BY b.name`)
+		LEFT JOIN stock s ON s.branch_id = b.id AND s.tenant_id = ?
+		LEFT JOIN products p ON p.id = s.product_id AND p.tenant_id = ?
+		WHERE b.tenant_id = ? GROUP BY b.id ORDER BY b.name`, tenantIDFromRequest(r), tenantIDFromRequest(r), tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
