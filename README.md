@@ -1,6 +1,8 @@
-# TouchIn
+# Inventra
 
-TouchIn is a Go-based, multi-branch inventory and sales API for small and growing businesses. It provides a reliable stock ledger, transactional sales, branch transfers and business reports.
+**Smarter Inventory. Better Business.**
+
+Inventra is a Go-based, multi-branch inventory and sales platform for small and growing businesses. It provides a reliable stock ledger, transactional sales, branch transfers and business reports.
 
 ## Current capabilities
 
@@ -11,13 +13,12 @@ TouchIn is a Go-based, multi-branch inventory and sales API for small and growin
 - Sales creation, history and voiding
 - Oversell protection with transactional stock deductions
 - Sales summaries, top products, branch performance, low-stock alerts and inventory valuation
-- Optional shared API-key protection
-- Database-aware health endpoint and graceful HTTP shutdown
+- Svelte 5 dashboard
+- Business registration, bearer sessions, roles and tenant-scoped data access
 
 ## Technology
 
 - Svelte 5 + Vite dashboard in [`web/`](web/README.md)
-
 - Go (version declared in [go.mod](go.mod))
 - `net/http` with method-aware routing
 - SQLite using the pure-Go `modernc.org/sqlite` driver
@@ -38,6 +39,7 @@ npm run dev
 
 Open `http://localhost:5173`. The Vite proxy forwards `/api` requests to the Go API on port 8080.
 
+Run backend checks:
 
 ```bash
 go mod download
@@ -54,7 +56,7 @@ The API listens on `http://localhost:8080` by default.
 | `ADDR` | `:8080` | HTTP listen address |
 | `DB_PATH` | `inventory.db` | SQLite database path |
 | `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests |
-| `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API; keep empty for same-origin/local proxy use |
+| `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
@@ -66,12 +68,12 @@ cp .env.example .env
 # Edit .env and replace API_KEY with a unique random value (32+ characters).
 docker compose up --build -d
 docker compose ps
-docker compose logs -f touchin
+docker compose logs -f inventra
 ```
 
-The Compose configuration stores the SQLite database in a named Docker volume, enables production-mode API-key validation and includes a health check. The API is available at `http://localhost:8080` unless `TOUCHIN_PORT` is changed in `.env`.
+The Compose configuration stores the SQLite database in a named Docker volume, enables production-mode API-key validation and includes a health check. The API is available at `http://localhost:8080` unless `TOUCHIN_PORT` is changed in `.env` (the variable name is retained for compatibility).
 
-To stop the service without deleting its database:
+Stop the service without deleting its database:
 
 ```bash
 docker compose down
@@ -82,11 +84,11 @@ To remove the database as well, explicitly run `docker compose down -v`. This pe
 ## Run with Docker directly
 
 ```bash
-docker build -t touchin .
-docker run --rm -p 8080:8080 -v touchin-data:/data \
+docker build -t inventra .
+docker run --rm -p 8080:8080 -v inventra-data:/data \
   -e APP_ENV=production \
   -e API_KEY="replace-with-a-unique-random-secret-of-32-characters-or-more" \
-  touchin
+  inventra
 ```
 
 The service refuses to start in production mode with a missing or weak key. The `/health` endpoint checks database connectivity and returns HTTP 503 when the database is unavailable.
@@ -113,55 +115,17 @@ For legacy default-tenant requests, send the key as `X-API-Key`. For business ac
 
 List endpoints support `limit` and `offset`. Date filters accept RFC 3339 timestamps or `YYYY-MM-DD`; a date-only `date_to` includes the full day. JSON errors use the shape `{"error":"..."}`.
 
-## Example workflow
-
-```bash
-curl -X POST http://localhost:8080/branches \
-  -H 'Content-Type: application/json' \
-  -H "X-API-Key: $API_KEY" \
-  -d '{"code":"NBO","name":"Nairobi"}'
-
-curl -X POST http://localhost:8080/products \
-  -H 'Content-Type: application/json' \
-  -H "X-API-Key: $API_KEY" \
-  -d '{"sku":"A1","name":"Widget","unit_price":10.10,"cost_price":6.05,"reorder_level":5}'
-
-curl -X POST http://localhost:8080/stock/receive \
-  -H 'Content-Type: application/json' \
-  -H "X-API-Key: $API_KEY" \
-  -d '{"branch_id":1,"product_id":1,"quantity":20}'
-
-curl -X POST http://localhost:8080/sales \
-  -H 'Content-Type: application/json' \
-  -H "X-API-Key: $API_KEY" \
-  -d '{"branch_id":1,"items":[{"product_id":1,"quantity":3}]}'
-```
-
-## Authentication endpoints
+## Authentication and tenant isolation
 
 Registration creates a business tenant, an owner membership and a bearer session in one database transaction. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; session tokens are random values and only their SHA-256 hashes are stored in SQLite. Sessions expire after 30 days.
 
-Register:
+Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. Owner and manager memberships can manage branches and products. Staff memberships can perform stock operations and sales actions; read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
 
-```bash
-curl -X POST http://localhost:8080/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"business_name":"Nabibia Stores","full_name":"Your Name","email":"you@example.com","password":"use-a-long-unique-password"}'
-```
+On startup, Inventra creates tenant, user, membership and session tables, adds `tenant_id` columns to existing inventory tables, and assigns pre-existing rows to the `default` tenant. The migration is additive and repeatable. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins.
 
-Login uses `POST /auth/login` with `email` and `password`. The response returns a bearer token. Send it as `Authorization: Bearer <token>` to `GET /auth/me`; revoke it with `POST /auth/logout`. Keep bearer tokens private and use HTTPS outside local development.
+**Known limitation:** branch codes and product SKUs still use legacy global uniqueness constraints. Different businesses cannot yet reuse the same code or SKU. A safe SQLite table-rebuild migration is required before those constraints can become tenant-scoped.
 
-Inventory endpoints accept the bearer token returned by registration or login. The authenticated membership determines the tenant used for branch, product, stock, sale and report queries. The legacy API key remains available for the original default tenant during migration; treat it as a powerful default-tenant credential and do not distribute it to normal business users.
-
-## Tenant isolation and roles
-
-On startup, TouchIn creates tenant, user, membership and session tables, adds `tenant_id` columns to the existing inventory tables, and assigns pre-existing rows to the `default` tenant. The migration is additive and repeatable.
-
-Bearer-authenticated inventory requests are scoped to the user's business. Cross-tenant reads and writes are constrained by tenant IDs, including transaction paths and reporting joins. Owner and manager memberships can manage branches and products. Staff memberships can perform stock operations and sales actions; read access is available to all authenticated roles. Login attempts are rate-limited per client IP.
-
-The original global uniqueness constraints on branch codes and product SKUs are retained for compatibility. This means two different businesses cannot yet reuse the same branch code or SKU, even though their records are isolated.
-
-For production, configure a strong `API_KEY` as required by the current runtime configuration. That key grants access to the default tenant and should be treated like an administrator credential. Business users should use their own bearer sessions. Use HTTPS, keep session tokens private, and never expose an instance with an empty API key outside local development.
+The legacy API key remains available for the original default tenant during migration. Treat it as a powerful administrator credential; do not distribute it to normal business users. Use HTTPS outside local development and never expose an instance with an empty API key.
 
 ## Quality checks
 
