@@ -310,3 +310,15 @@ func TestCORSAllowlistAndPreflight(t *testing.T) {
 		t.Fatalf("preflight status=%d headers=%v", preflightResp.Code, preflightResp.Header())
 	}
 }
+
+func TestProductionRequiresPostgresURL(t *testing.T) {
+	if err := validateProductionDatabase("production", ""); err == nil {
+		t.Fatal("production accepted an empty DATABASE_URL")
+	}
+	if err := validateProductionDatabase("production", "postgresql://example"); err != nil {
+		t.Fatalf("production rejected a configured DATABASE_URL: %v", err)
+	}
+	if err := validateProductionDatabase("development", ""); err != nil {
+		t.Fatalf("development should allow SQLite: %v", err)
+	}
+}
