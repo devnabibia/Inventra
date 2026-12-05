@@ -53,7 +53,7 @@ jobs:
             migrations/007_legacy_session_tenant_default.sql \
             migrations/008_pos_payments_and_shifts.sql \
             migrations/009_suppliers_purchase_orders.sql \
-            migrations/010_stocktakes.sql \\
+            migrations/010_stocktakes.sql \
             migrations/011_customers.sql
           do
             echo "Applying $migration"
