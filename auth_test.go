@@ -209,6 +209,10 @@ func TestStaffRoleCannotChangeCatalogButCanReceiveStock(t *testing.T) {
 	if denied.Code != http.StatusForbidden { t.Fatalf("staff catalog write status=%d body=%s", denied.Code, denied.Body.String()) }
 	allowed := authRequest(t, handler, "POST", "/stock/receive", map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity":3}, account.Token)
 	if allowed.Code != http.StatusCreated { t.Fatalf("staff stock receive status=%d body=%s", allowed.Code, allowed.Body.String()) }
+	adjustDenied := authRequest(t, handler, "POST", "/stock/adjust", map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity_change":-1,"note":"staff write-off"}, account.Token)
+	if adjustDenied.Code != http.StatusForbidden { t.Fatalf("staff stock adjustment status=%d body=%s", adjustDenied.Code, adjustDenied.Body.String()) }
+	transferDenied := authRequest(t, handler, "POST", "/stock/transfer", map[string]any{"from_branch_id":branch.ID,"to_branch_id":branch.ID+1,"product_id":product.ID,"quantity":1}, account.Token)
+	if transferDenied.Code != http.StatusForbidden { t.Fatalf("staff stock transfer status=%d body=%s", transferDenied.Code, transferDenied.Body.String()) }
 }
 
 
