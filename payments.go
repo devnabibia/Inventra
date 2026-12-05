@@ -50,10 +50,11 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	var in struct { Amount float64 `json:"amount"`; Phone string `json:"phone"`; Reference string `json:"reference"`; Description string `json:"description"` }
 	if err:=decode(w,r,&in);err!=nil{return err}
 	if !validMoney(in.Amount)||toCents(in.Amount)<=0{return errf(http.StatusUnprocessableEntity,"amount must be greater than zero")}
+	if toCents(in.Amount)%100 != 0 { return errf(http.StatusUnprocessableEntity,"M-Pesa STK Push only accepts whole KES amounts") }
 	phone:=strings.TrimSpace(in.Phone)
 	if strings.HasPrefix(phone,"0"){phone="254"+phone[1:]}
 	phone=strings.TrimPrefix(phone,"+")
-	if len(phone)!=12||!strings.HasPrefix(phone,"254") {return errf(http.StatusUnprocessableEntity,"phone must be a Kenyan mobile number, e.g. 2547XXXXXXXX")}
+	if len(phone)!=12||!(strings.HasPrefix(phone,"2547")||strings.HasPrefix(phone,"2541")) {return errf(http.StatusUnprocessableEntity,"phone must be a Kenyan mobile number, e.g. 2547XXXXXXXX")}
 	key,secret,shortcode,passkey:=os.Getenv("MPESA_CONSUMER_KEY"),os.Getenv("MPESA_CONSUMER_SECRET"),os.Getenv("MPESA_SHORTCODE"),os.Getenv("MPESA_PASSKEY")
 	callbackBase,callbackToken:=strings.TrimRight(os.Getenv("MPESA_CALLBACK_BASE_URL"),"/"),os.Getenv("MPESA_CALLBACK_TOKEN")
 	if key==""||secret==""||shortcode==""||passkey==""||callbackBase==""||callbackToken=="" {return errf(http.StatusServiceUnavailable,"M-Pesa is not configured. Set Daraja credentials and callback URL in the backend environment.")}
@@ -68,7 +69,10 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	if resp.StatusCode!=http.StatusOK{return errf(http.StatusBadGateway,"Safaricom authentication failed")}
 	if err=json.NewDecoder(resp.Body).Decode(&token);err!=nil||token.AccessToken==""{return errf(http.StatusBadGateway,"Safaricom returned an invalid access token")}
 	id,err:=newPaymentID();if err!=nil{return err}
-	now:=time.Now();stamp:=now.Format("20060102150405")
+	now:=time.Now()
+	if _,err=s.db.Exec(`INSERT INTO payment_intents(id,tenant_id,provider,amount_cents,status,phone,created_at,updated_at)
+		VALUES(?,?, 'mpesa', ?, 'pending', ?, ?, ?)`,id,tenantIDFromRequest(r),toCents(in.Amount),phone,ts(now),ts(now));err!=nil{return err}
+	stamp:=now.Format("20060102150405")
 	password:=base64.StdEncoding.EncodeToString([]byte(shortcode+passkey+stamp))
 	callback:=callbackBase+"/payments/mpesa/callback/"+url.PathEscape(callbackToken)
 	description:=strings.TrimSpace(in.Description);if description==""{description="Inventra checkout"}
@@ -81,8 +85,7 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	var result struct{MerchantRequestID string `json:"MerchantRequestID"`;CheckoutRequestID string `json:"CheckoutRequestID"`;ResponseCode string `json:"ResponseCode"`;ResponseDescription string `json:"ResponseDescription"`}
 	if err=json.NewDecoder(stkResp.Body).Decode(&result);err!=nil{return errf(http.StatusBadGateway,"invalid Safaricom STK response")}
 	if stkResp.StatusCode<200||stkResp.StatusCode>=300||result.ResponseCode!="0"{return errf(http.StatusBadGateway,"M-Pesa STK request failed: %s",result.ResponseDescription)}
-	_,err=s.db.Exec(`INSERT INTO payment_intents(id,tenant_id,provider,amount_cents,status,phone,provider_request_id,created_at,updated_at)
-		VALUES(?,?, 'mpesa', ?, 'pending', ?, ?, ?, ?)`,id,tenantIDFromRequest(r),toCents(in.Amount),phone,result.CheckoutRequestID,ts(now),ts(now))
+	_,err=s.db.Exec(`UPDATE payment_intents SET provider_request_id=?,updated_at=? WHERE id=? AND tenant_id=?`,result.CheckoutRequestID,ts(now),id,tenantIDFromRequest(r))
 	if err!=nil{return err}
 	return writeJSON(w,http.StatusAccepted,map[string]any{"id":id,"provider":"mpesa","status":"pending","checkout_request_id":result.CheckoutRequestID,"message":result.ResponseDescription})
 }
