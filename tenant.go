@@ -44,6 +44,17 @@ func ensureTenantFoundation(db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS audit_events (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+			action TEXT NOT NULL,
+			method TEXT NOT NULL,
+			path TEXT NOT NULL,
+			status INTEGER NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_events(tenant_id, id)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
