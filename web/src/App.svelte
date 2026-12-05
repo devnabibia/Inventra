@@ -771,6 +771,7 @@
                   <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><input aria-label="Payment reference" bind:value={payment.reference} placeholder="Reference (optional)" /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
                 {/each}
                 <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
+                <p class="payment-hint">M-Pesa and card are currently recorded manually. Live STK Push and card-gateway processing are not connected yet.</p>
                 <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
               </form>
             </article>
