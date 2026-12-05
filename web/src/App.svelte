@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { queueSale, queuedSales, removeQueuedSale } from './offline-queue.js';
+  import { queueSale, queuedSales, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
@@ -203,9 +203,21 @@
       if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
       if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
       if (!saleForm.product_id && products.length) saleForm.product_id = String(products[0].id);
+      await saveSnapshot(user?.tenant_id, { branches, products, stock, sales, summary, lowStock, topProducts, customers });
     } catch (err) {
-      error = err.message;
-      if (/session|token|unauthorized/i.test(err.message)) logout(false);
+      if (/session|token|unauthorized/i.test(err.message)) {
+        error = err.message; logout(false);
+      } else {
+        const snapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
+        if (snapshot) {
+          branches = snapshot.branches || []; products = snapshot.products || []; stock = snapshot.stock || [];
+          sales = snapshot.sales || []; summary = snapshot.summary || summary; lowStock = snapshot.lowStock || [];
+          topProducts = snapshot.topProducts || []; customers = snapshot.customers || [];
+          notice = 'Offline mode: showing the last saved catalogue and stock snapshot. New checkouts will wait for reconnection.';
+          error = '';
+          if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
+        } else { error = err.message; }
+      }
     } finally {
       loading = false;
     }
