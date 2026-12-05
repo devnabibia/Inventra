@@ -51,7 +51,7 @@ jobs:
             migrations/005_audit_events.sql \
             migrations/006_session_tenant_binding.sql \
             migrations/007_legacy_session_tenant_default.sql \
-            migrations/008_pos_payments_and_shifts.sql \\
+            migrations/008_pos_payments_and_shifts.sql \
             migrations/009_suppliers_purchase_orders.sql
           do
             echo "Applying $migration"
