@@ -40,18 +40,18 @@ func scanMovement(r *sql.Rows) (Movement, error) {
 // changeStock applies a stock delta and appends a ledger row, returning the movement id.
 // Decrements are a single conditional UPDATE, so quantity can never go negative
 // (a CHECK constraint backs this up). Call inside a transaction.
-func changeStock(q dbtx, branchID, productID, delta int64, mtype, ref string, note *string) (int64, error) {
+func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref string, note *string) (int64, error) {
 	if delta > 0 {
-		_, err := q.Exec(`INSERT INTO stock(branch_id, product_id, quantity) VALUES (?, ?, ?)
+		_, err := q.Exec(`INSERT INTO stock(branch_id, product_id, quantity, tenant_id) VALUES (?, ?, ?, ?)
 			ON CONFLICT(branch_id, product_id) DO UPDATE SET quantity = quantity + excluded.quantity`,
-			branchID, productID, delta)
+			branchID, productID, delta, tenantID)
 		if err != nil {
 			return 0, err
 		}
 	} else {
 		res, err := q.Exec(`UPDATE stock SET quantity = quantity + ?
-			WHERE branch_id = ? AND product_id = ? AND quantity >= ?`,
-			delta, branchID, productID, -delta)
+			WHERE branch_id = ? AND product_id = ? AND tenant_id = ? AND quantity >= ?`,
+			delta, branchID, productID, tenantID, -delta)
 		if err != nil {
 			return 0, err
 		}
@@ -59,22 +59,22 @@ func changeStock(q dbtx, branchID, productID, delta int64, mtype, ref string, no
 			return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
 		}
 	}
-	res, err := q.Exec(`INSERT INTO stock_movements(branch_id, product_id, type, quantity_change, reference, note, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		branchID, productID, mtype, delta, nz(ref), note, ts(time.Now()))
+	res, err := q.Exec(`INSERT INTO stock_movements(branch_id, product_id, type, quantity_change, reference, note, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		branchID, productID, mtype, delta, nz(ref), note, ts(time.Now()), tenantID)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-func movementsByID(q dbtx, ids ...int64) ([]Movement, error) {
+func movementsByID(q dbtx, tenantID int64, ids ...int64) ([]Movement, error) {
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
 	return queryAll(q, scanMovement,
-		`SELECT `+movementCols+` FROM stock_movements WHERE id IN (`+placeholders(len(ids))+`) ORDER BY id`, args...)
+		`SELECT `+movementCols+` FROM stock_movements WHERE tenant_id = ? AND id IN (`+placeholders(len(ids))+`) ORDER BY id`, append([]any{tenantID}, args...)...)
 }
 
 func (s *Server) listStock(w http.ResponseWriter, r *http.Request) error {
@@ -86,6 +86,7 @@ func (s *Server) listStock(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("s.tenant_id = ? AND p.tenant_id = ?", tenantIDFromRequest(r), tenantIDFromRequest(r))
 	wh.optID("s.branch_id", branchID)
 	wh.optID("s.product_id", productID)
 	if lowOnly {
@@ -121,19 +122,19 @@ func (s *Server) receiveStock(w http.ResponseWriter, r *http.Request) error {
 	}
 	var mid int64
 	err := withTx(s.db, func(tx *sql.Tx) (err error) {
-		if _, err = activeBranch(tx, in.BranchID); err != nil {
+		if _, err = activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
-		if _, err = activeProduct(tx, in.ProductID); err != nil {
+		if _, err = activeProduct(tx, in.ProductID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
-		mid, err = changeStock(tx, in.BranchID, in.ProductID, in.Quantity, "receive", in.Reference, in.Note)
+		mid, err = changeStock(tx, tenantIDFromRequest(r), in.BranchID, in.ProductID, in.Quantity, "receive", in.Reference, in.Note)
 		return
 	})
 	if err != nil {
 		return err
 	}
-	ms, err := movementsByID(s.db, mid)
+	ms, err := movementsByID(s.db, tenantIDFromRequest(r), mid)
 	if err != nil {
 		return err
 	}
@@ -164,7 +165,7 @@ func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request) error {
 		if _, err = getProduct(tx, in.ProductID); err != nil {
 			return
 		}
-		mid, err = changeStock(tx, in.BranchID, in.ProductID, in.QuantityChange, "adjust", "", &in.Note)
+		mid, err = changeStock(tx, tenantIDFromRequest(r), in.BranchID, in.ProductID, in.QuantityChange, "adjust", "", &in.Note)
 		return
 	})
 	if err != nil {
@@ -206,16 +207,16 @@ func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 		if _, err = activeProduct(tx, in.ProductID); err != nil {
 			return
 		}
-		if outID, err = changeStock(tx, in.FromBranchID, in.ProductID, -in.Quantity, "transfer_out", ref, in.Note); err != nil {
+		if outID, err = changeStock(tx, tenantIDFromRequest(r), in.FromBranchID, in.ProductID, -in.Quantity, "transfer_out", ref, in.Note); err != nil {
 			return
 		}
-		inID, err = changeStock(tx, in.ToBranchID, in.ProductID, in.Quantity, "transfer_in", ref, in.Note)
+		inID, err = changeStock(tx, tenantIDFromRequest(r), in.ToBranchID, in.ProductID, in.Quantity, "transfer_in", ref, in.Note)
 		return
 	})
 	if err != nil {
 		return err
 	}
-	ms, err := movementsByID(s.db, outID, inID)
+	ms, err := movementsByID(s.db, tenantIDFromRequest(r), outID, inID)
 	if err != nil {
 		return err
 	}
@@ -231,6 +232,7 @@ func (s *Server) listMovements(w http.ResponseWriter, r *http.Request) error {
 		return p.err
 	}
 	var wh where
+	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	wh.optID("branch_id", branchID)
 	wh.optID("product_id", productID)
 	if mtype != "" {
