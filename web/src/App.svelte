@@ -32,6 +32,9 @@
   let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
   let stock = [];
   let sales = [];
+  let saleReturns = [];
+  let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
+  $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
   let summary = { totals: { orders: 0, revenue: 0, profit: 0, avg_order_value: 0 }, series: [] };
   let lowStock = [];
   let topProducts = [];
@@ -532,6 +535,30 @@
 
   function printReceipt() { window.print(); }
 
+  async function loadSaleReturns() {
+    saleReturns = [];
+    if (!returnForm.sale_id) return;
+    try { saleReturns = await api(`/sales/${returnForm.sale_id}/returns`) || []; }
+    catch (err) { error = err.message; }
+    if (selectedReturnSale?.items?.length && !selectedReturnSale.items.some(item => String(item.id) === String(returnForm.sale_item_id))) {
+      returnForm.sale_item_id = String(selectedReturnSale.items[0].id);
+    }
+  }
+
+  async function createSaleReturn(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api(`/sales/${returnForm.sale_id}/returns`, { method: 'POST', body: JSON.stringify({
+        reason: returnForm.reason, refund_method: returnForm.refund_method, restock: returnForm.restock,
+        items: [{ sale_item_id: Number(returnForm.sale_item_id), quantity: Number(returnForm.quantity) }]
+      }) });
+      notice = `Return ${result.return_number} recorded. Refund amount: ${money(result.refund_amount)}.`;
+      returnForm = { ...returnForm, quantity: 1, reason: '' };
+      await loadSaleReturns(); await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
   async function voidSale(id) {
     if (!confirm('Void this sale and return its items to stock?')) return;
     busy = true; error = ''; notice = '';
@@ -855,6 +882,22 @@
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Record a sale</h3><p>Stock is deducted automatically after a successful sale</p></div></div><form class="form-stack compact" onsubmit={createSale}><label>Branch<select bind:value={saleForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={saleForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><div class="field-row"><label>Quantity<input type="number" min="1" step="1" bind:value={saleForm.quantity} required /></label><label>Customer profile (optional)<select bind:value={saleForm.customer_id}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name}</option>{/each}</select></label></div><button class="btn primary" disabled={busy || !branches.length || !products.length}>Complete sale <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Recent transactions</h3><p>Latest 10 sales</p></div></div>{#if sales.length}<div class="table-wrap"><table><thead><tr><th>Sale</th><th>Date</th><th class="right">Total</th><th>Status</th><th></th></tr></thead><tbody>{#each sales as sale}<tr><td class="strong">#{sale.id}<small class="sub-cell">{sale.customer || 'Walk-in'}</small></td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td>{#if sale.status === 'completed'}<button class="text-button danger-text" disabled={busy} onclick={() => voidSale(sale.id)}>Void</button>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No sales yet</strong><p>Completed sales will appear here.</p></div>{/if}</article>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Process a partial return</h3><p>Record returned items, refund method and whether the goods are put back into stock.</p></div></div>
+            <form class="form-stack compact" onsubmit={createSaleReturn}>
+              <label>Completed sale<select bind:value={returnForm.sale_id} required onchange={loadSaleReturns}><option value="">Choose sale</option>{#each sales.filter(sale => sale.status === 'completed') as sale}<option value={sale.id}>Sale #{sale.id} · {dateLabel(sale.created_at)} · {money(sale.total)}</option>{/each}</select></label>
+              {#if selectedReturnSale?.items?.length}
+                <label>Sale item<select bind:value={returnForm.sale_item_id} required>{#each selectedReturnSale.items as item}<option value={item.id}>{products.find(product => product.id === item.product_id)?.name || `Product #${item.product_id}`} · {item.quantity} sold · {money(item.unit_price)}</option>{/each}</select></label>
+                <div class="field-row"><label>Quantity to return<input type="number" min="1" max={selectedReturnSale.items.find(item => String(item.id) === String(returnForm.sale_item_id))?.quantity || 1} step="1" bind:value={returnForm.quantity} required /></label><label>Refund method<select bind:value={returnForm.refund_method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select></label></div>
+                <label>Reason<input bind:value={returnForm.reason} required maxlength="500" placeholder="Reason for return" /></label>
+                <label class="inline-check"><input type="checkbox" bind:checked={returnForm.restock} /> Put returned goods back into available stock</label>
+                <button class="btn primary" disabled={busy}>Record return →</button>
+              {:else}<p class="muted">Choose a completed sale to select items for return.</p>{/if}
+            </form>
+            {#if saleReturns.length}
+              <div class="table-wrap"><table><thead><tr><th>Return</th><th>Reason</th><th>Items</th><th>Refund</th><th>Restocked</th></tr></thead><tbody>{#each saleReturns as returned}<tr><td class="strong">{returned.return_number}<small class="sub-cell">{dateLabel(returned.created_at)}</small></td><td>{returned.reason}</td><td>{returned.items.map(item => item.product_name + ' × ' + item.quantity).join(', ')}</td><td class="right strong">{money(returned.refund_amount)} · {returned.refund_method}</td><td>{returned.restocked ? 'Yes' : 'No'}</td></tr>{/each}</tbody></table></div>
+            {/if}
           </section>
         {:else if view === 'team'}
           <div class="page-heading"><div><span class="eyebrow">BUSINESS ACCESS</span><h1>Team management</h1><p>Add existing Inventra users and control their access to this business.</p></div></div>
