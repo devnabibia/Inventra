@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS cashier_shifts (
   closing_count_cents BIGINT CHECK (closing_count_cents IS NULL OR closing_count_cents >= 0),
   opened_at TEXT NOT NULL,
   closed_at TEXT,
+  UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id) ON DELETE RESTRICT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cashier_one_open_shift
