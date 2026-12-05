@@ -182,6 +182,49 @@ func (s *Server) identityFromRequest(r *http.Request) (*authIdentity, error) {
 	return &identity,nil
 }
 
+func (s *Server) listMemberships(w http.ResponseWriter, r *http.Request) error {
+	identity, err := s.identityFromRequest(r)
+	if err != nil { return err }
+	rows, err := s.db.Query(`SELECT t.id,t.name,m.role
+		FROM memberships m JOIN tenants t ON t.id=m.tenant_id
+		WHERE m.user_id=? ORDER BY t.name`, identity.UserID)
+	if err != nil { return err }
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var tenantID int64
+		var name, role string
+		if err := rows.Scan(&tenantID, &name, &role); err != nil { return err }
+		out = append(out, map[string]any{"tenant_id": tenantID, "business_name": name, "role": role, "current": tenantID == identity.TenantID})
+	}
+	if err := rows.Err(); err != nil { return err }
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) switchMembership(w http.ResponseWriter, r *http.Request) error {
+	identity, err := s.identityFromRequest(r)
+	if err != nil { return err }
+	var in struct { TenantID int64 `json:"tenant_id"` }
+	if err := decode(w, r, &in); err != nil { return err }
+	if in.TenantID < 1 { return errf(422, "tenant_id must be a positive integer") }
+	var role string
+	err = s.db.QueryRow(`SELECT role FROM memberships WHERE user_id=? AND tenant_id=?`, identity.UserID, in.TenantID).Scan(&role)
+	if err == sql.ErrNoRows { return errf(http.StatusForbidden, "you do not belong to that business") }
+	if err != nil { return err }
+	token, err := randomHex(32)
+	if err != nil { return err }
+	expires := ts(time.Now().UTC().Add(sessionLifetime))
+	if _, err := s.db.Exec(`INSERT INTO sessions(user_id,tenant_id,token_hash,expires_at) VALUES(?,?,?,?)`,
+		identity.UserID, in.TenantID, tokenHash(token), expires); err != nil { return err }
+	var businessName string
+	if err := s.db.QueryRow(`SELECT name FROM tenants WHERE id=?`, in.TenantID).Scan(&businessName); err != nil { return err }
+	identity.TenantID, identity.Role = in.TenantID, role
+	return writeJSON(w, http.StatusOK, map[string]any{
+		"token": token, "token_type": "Bearer", "expires_at": expires,
+		"user": identity, "business_name": businessName,
+	})
+}
+
 func (s *Server) me(w http.ResponseWriter,r *http.Request) error {
 	identity,err := s.identityFromRequest(r); if err != nil { return err }
 	return writeJSON(w,http.StatusOK,identity)
