@@ -63,6 +63,11 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	if !strings.HasPrefix(callbackBase,"https://"){return errf(http.StatusServiceUnavailable,"MPESA_CALLBACK_BASE_URL must use HTTPS")}
 	base:="https://sandbox.safaricom.co.ke"
 	if strings.EqualFold(os.Getenv("MPESA_ENV"),"production"){base="https://api.safaricom.co.ke"}
+	transactionType:=strings.TrimSpace(os.Getenv("MPESA_TRANSACTION_TYPE"))
+	if transactionType=="" { transactionType="CustomerPayBillOnline" }
+	if transactionType!="CustomerPayBillOnline" && transactionType!="CustomerBuyGoodsOnline" {
+		return errf(http.StatusServiceUnavailable,"MPESA_TRANSACTION_TYPE must be CustomerPayBillOnline or CustomerBuyGoodsOnline")
+	}
 	req,err:=http.NewRequestWithContext(r.Context(),http.MethodGet,base+"/oauth/v1/generate?grant_type=client_credentials",nil);if err!=nil{return err}
 	req.SetBasicAuth(key,secret)
 	client:=&http.Client{Timeout:15*time.Second}
@@ -79,7 +84,7 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	callback:=callbackBase+"/payments/mpesa/callback/"+url.PathEscape(callbackToken)
 	description:=strings.TrimSpace(in.Description);if description==""{description="POS checkout"};if len(description)>13{description=description[:13]}
 	account:=strings.TrimSpace(in.Reference);if account==""{account="INV-"+id[:12]};if len(account)>12{account=account[:12]}
-	payload:=map[string]any{"BusinessShortCode":shortcode,"Password":password,"Timestamp":stamp,"TransactionType":"CustomerPayBillOnline","Amount":int64(toCents(in.Amount)/100),"PartyA":phone,"PartyB":shortcode,"PhoneNumber":phone,"CallBackURL":callback,"AccountReference":account,"TransactionDesc":description}
+	payload:=map[string]any{"BusinessShortCode":shortcode,"Password":password,"Timestamp":stamp,"TransactionType":transactionType,"Amount":int64(toCents(in.Amount)/100),"PartyA":phone,"PartyB":shortcode,"PhoneNumber":phone,"CallBackURL":callback,"AccountReference":account,"TransactionDesc":description}
 	body,_:=json.Marshal(payload)
 	stkReq,err:=http.NewRequestWithContext(r.Context(),http.MethodPost,base+"/mpesa/stkpush/v1/processrequest",bytes.NewReader(body))
 	if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err }
