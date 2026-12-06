@@ -82,7 +82,14 @@ func (s *Server) openCashierShift(w http.ResponseWriter, r *http.Request) error 
 		shiftID = id
 		return err
 	})
-	if err != nil { return err }
+	if err != nil {
+		// The partial unique index is the final authority when two devices open
+		// a shift at the same time. Convert the losing insert into a stable 409.
+		var existing int64
+		lookupErr := s.db.QueryRow(`SELECT id FROM cashier_shifts WHERE tenant_id = ? AND user_id = ? AND status = 'open' LIMIT 1`, tenantIDFromRequest(r), userID).Scan(&existing)
+		if lookupErr == nil { return errf(http.StatusConflict, "you already have an open cashier shift") }
+		return err
+	}
 	shift, err := scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE id = ? AND tenant_id = ?`, shiftID, tenantIDFromRequest(r)))
 	if err != nil { return err }
 	if err := addShiftTotals(s.db, tenantIDFromRequest(r), shift); err != nil { return err }

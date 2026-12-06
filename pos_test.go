@@ -184,3 +184,54 @@ func TestConcurrentPOSCheckoutsCannotOversellStock(t *testing.T) {
 		t.Fatalf("expected one committed sale after concurrent checkout, got %d", len(sales))
 	}
 }
+
+
+func TestConcurrentCashierShiftOpeningCreatesOnlyOneOpenShift(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "pos-shift-race.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+	reg := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+		"business_name": "Shift Race Store", "full_name": "Cashier Race",
+		"email": "shift-race@example.test", "password": "a-long-test-password",
+	}, "")
+	if reg.Code != http.StatusCreated { t.Fatalf("register: %d %s", reg.Code, reg.Body.String()) }
+	var account struct { Token string `json:"token"` }
+	if err := json.Unmarshal(reg.Body.Bytes(), &account); err != nil { t.Fatal(err) }
+	var branch Branch
+	rec := authRequest(t, handler, "POST", "/branches", map[string]any{"code":"SHIFT-RACE","name":"Shift Race"}, account.Token)
+	if rec.Code != http.StatusCreated { t.Fatalf("branch: %d %s", rec.Code, rec.Body.String()) }
+	if err := json.Unmarshal(rec.Body.Bytes(), &branch); err != nil { t.Fatal(err) }
+
+	start := make(chan struct{})
+	statuses := make(chan int, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(floatAmount float64) {
+			defer wg.Done()
+			<-start
+			response := authRequest(t, handler, "POST", "/pos/shifts", map[string]any{
+				"branch_id": branch.ID, "opening_float": floatAmount,
+			}, account.Token)
+			statuses <- response.Code
+		}(float64(i))
+	}
+	close(start)
+	wg.Wait()
+	close(statuses)
+	created, conflicts := 0, 0
+	for status := range statuses {
+		switch status {
+		case http.StatusCreated: created++
+		case http.StatusConflict: conflicts++
+		default: t.Fatalf("unexpected shift-open status: %d", status)
+		}
+	}
+	if created != 1 || conflicts != 1 {
+		t.Fatalf("expected one open shift and one conflict; created=%d conflicts=%d", created, conflicts)
+	}
+	var openCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM cashier_shifts WHERE status = 'open'`).Scan(&openCount); err != nil { t.Fatal(err) }
+	if openCount != 1 { t.Fatalf("expected exactly one open shift, got %d", openCount) }
+}

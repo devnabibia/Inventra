@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { mountReactInsights } from './react-insights';
-  import { queueSale, queuedSales, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
+  import { queueSale, queuedSales, updateQueuedSale, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
@@ -530,6 +530,14 @@
       for (const item of [...pendingOfflineSales]) {
         if (Number(item.tenantId) !== Number(user?.tenant_id)) continue;
         try {
+          // Persist the attempt before sending. If the tab closes mid-request,
+          // the same idempotency key is reused on the next launch.
+          await updateQueuedSale(item.key, {
+            status: 'syncing',
+            attempts: Number(item.attempts || 0) + 1,
+            lastAttemptAt: new Date().toISOString(),
+            lastError: ''
+          });
           await api('/sales', {
             method: 'POST',
             headers: { 'Idempotency-Key': item.key },
@@ -537,8 +545,13 @@
           });
           await removeQueuedSale(item.key);
         } catch (err) {
-          // Keep the order visible for a cashier/manager to resolve stock or shift conflicts.
-          error = `Offline sale from ${new Date(item.createdAt).toLocaleString()} is still pending: ${err.message}`;
+          // Keep rejected orders durable and explain what needs cashier attention.
+          await updateQueuedSale(item.key, {
+            status: 'needs_attention',
+            lastError: err.message,
+            lastAttemptAt: new Date().toISOString()
+          }).catch(() => {});
+          error = `Offline sale from ${new Date(item.createdAt).toLocaleString()} is still pending (attempt ${Number(item.attempts || 0) + 1}): ${err.message}`;
           break;
         }
       }

@@ -33,6 +33,20 @@ export async function queuedSales() {
   });
 }
 
+export async function updateQueuedSale(key, changes) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const request = store.get(key);
+    request.onsuccess = () => {
+      if (request.result) store.put({ ...request.result, ...changes, key });
+    };
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
 export async function removeQueuedSale(key) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
