@@ -140,11 +140,34 @@ func (s *Server) stripeWebhook(w http.ResponseWriter,r *http.Request) error {
 	sec,err:=strconv.ParseInt(timestamp,10,64);if err!=nil||time.Since(time.Unix(sec,0))>5*time.Minute||time.Until(time.Unix(sec,0))>5*time.Minute{return errf(http.StatusUnauthorized,"invalid Stripe signature timestamp")}
 	mac:=hmac.New(sha256.New,[]byte(secret));mac.Write([]byte(timestamp+"."));mac.Write(raw)
 	expected:=hex.EncodeToString(mac.Sum(nil));if !hmac.Equal([]byte(expected),[]byte(signature)){return errf(http.StatusUnauthorized,"invalid Stripe signature")}
-	var event struct{Type string `json:"type"`;Data struct{Object struct{ID string `json:"id"`;ClientReferenceID string `json:"client_reference_id"`;PaymentStatus string `json:"payment_status"`} `json:"object"`} `json:"data"`}
+	var event struct {
+		Type string `json:"type"`
+		Data struct {
+			Object struct {
+				ID string `json:"id"`
+				ClientReferenceID string `json:"client_reference_id"`
+				PaymentStatus string `json:"payment_status"`
+				AmountTotal int64 `json:"amount_total"`
+				Currency string `json:"currency"`
+			} `json:"object"`
+		} `json:"data"`
+	}
 	if err=json.Unmarshal(raw,&event);err!=nil{return errf(http.StatusBadRequest,"invalid Stripe event")}
-	if event.Type=="checkout.session.completed"&&event.Data.Object.PaymentStatus=="paid"{
-		_,err=s.db.Exec(`UPDATE payment_intents SET status='paid',provider_reference=?,updated_at=? WHERE id=? AND provider='card' AND provider_request_id=? AND status='pending'`,event.Data.Object.ID,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID)
-		if err!=nil{return err}
+	if event.Type=="checkout.session.completed"&&event.Data.Object.PaymentStatus=="paid" {
+		if event.Data.Object.Currency!="kes" || event.Data.Object.AmountTotal<=0 {
+			return errf(http.StatusBadRequest,"Stripe checkout currency or amount is invalid")
+		}
+		res,updateErr:=s.db.Exec(`UPDATE payment_intents SET status='paid',provider_reference=?,updated_at=?
+			WHERE id=? AND provider='card' AND provider_request_id=? AND amount_cents=? AND status='pending'`,
+			event.Data.Object.ID,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID,event.Data.Object.AmountTotal)
+		if updateErr!=nil{return updateErr}
+		n,_:=res.RowsAffected()
+		if n==0 {
+			var status string
+			lookupErr:=s.db.QueryRow(`SELECT status FROM payment_intents WHERE id=? AND provider='card' AND provider_request_id=? AND amount_cents=?`,
+				event.Data.Object.ClientReferenceID,event.Data.Object.ID,event.Data.Object.AmountTotal).Scan(&status)
+			if lookupErr!=nil || status!="paid" { return errf(http.StatusConflict,"Stripe payment does not match a pending payment intent") }
+		}
 	}
 	return writeJSON(w,http.StatusOK,map[string]string{"received":"true"})
 }
