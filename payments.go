@@ -20,6 +20,24 @@ import (
 	"time"
 )
 
+func (s *Server) paymentConfiguration(w http.ResponseWriter, r *http.Request) error {
+	callbackBase := strings.TrimRight(os.Getenv("MPESA_CALLBACK_BASE_URL"), "/")
+	mpesaReady := os.Getenv("MPESA_CONSUMER_KEY") != "" &&
+		os.Getenv("MPESA_CONSUMER_SECRET") != "" &&
+		os.Getenv("MPESA_SHORTCODE") != "" &&
+		os.Getenv("MPESA_PASSKEY") != "" &&
+		os.Getenv("MPESA_CALLBACK_TOKEN") != "" &&
+		strings.HasPrefix(callbackBase, "https://")
+	cardReady := os.Getenv("STRIPE_SECRET_KEY") != "" &&
+		os.Getenv("STRIPE_WEBHOOK_SECRET") != "" &&
+		os.Getenv("STRIPE_SUCCESS_URL") != "" &&
+		os.Getenv("STRIPE_CANCEL_URL") != ""
+	return writeJSON(w, http.StatusOK, map[string]bool{
+		"mpesa_available": mpesaReady,
+		"card_available": cardReady,
+	})
+}
+
 type paymentIntent struct {
 	ID string `json:"id"`
 	Provider string `json:"provider"`
