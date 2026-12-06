@@ -83,8 +83,8 @@
   let posCheckoutKey = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
   $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
-  $: posPaymentsTotal = posPayments.reduce((sum, line, index) => sum + paymentLineAmount(line, index), 0);
-  $: posCashDue = posPayments.filter(line => line.method === 'cash').reduce((sum, line, index) => sum + paymentLineAmount(line, posPayments.indexOf(line)), 0);
+  $: posPaymentsTotal = posPayments.reduce((sum, line) => sum + Number(line.amount || 0), 0) + (posPayments.length === 1 && posPayments[0].amount === '' ? posTotal : 0);
+  $: posCashDue = posPayments.filter(line => line.method === 'cash').reduce((sum, line) => sum + Number(line.amount || 0), 0) + (posPayments.length === 1 && posPayments[0].method === 'cash' && posPayments[0].amount === '' ? posTotal : 0);
   $: cashSuggestions = [...new Set([Number(posTotal.toFixed(2)), ...[50, 100, 200, 500, 1000, 2000, 5000].filter(amount => amount >= posTotal)])].slice(0, 5);
   $: posCategories = [...new Set(products.map(product => String(product.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   $: filteredPosProducts = products.filter(product => {
@@ -768,7 +768,9 @@
           payments
         };
         try {
+          const key = posCheckoutKey || crypto.randomUUID();
           await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
+          posCheckoutKey = '';
           await refreshOfflineQueue();
           posCart = []; posCustomer = ''; posCustomerId = ''; cashReceived = '';
           notice = 'Connection lost. Cash sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
@@ -1122,14 +1124,14 @@
                   <div class="payment-provider-line">
                     <div class="field-row">
                       <label>Method
-                        <select value={payment.method} onchange={event => updatePaymentLine(index, { method: event.currentTarget.value, reference: '', intentId: '', status: '' })}>
+                        <select value={payment.method} onchange={event => updatePaymentLine(index, { method: event.currentTarget.value, reference: '', intentId: '', status: '' })} disabled={payment.status === 'pending' || payment.status === 'paid'}>
                           <option value="cash">Cash</option>
                           <option value="mpesa">M-Pesa</option>
                           <option value="card">Card</option>
                         </select>
                       </label>
                       <label>Amount (KES)
-                        <input type="number" min="0.01" step="0.01" value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : '0.00'} oninput={event => updatePaymentLine(index, { amount: event.currentTarget.value })} required disabled={!posCart.length || payment.status === 'pending'} />
+                        <input type="number" min="0.01" step="0.01" value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : '0.00'} oninput={event => updatePaymentLine(index, { amount: event.currentTarget.value })} required disabled={!posCart.length || payment.status === 'pending' || payment.status === 'paid'} />
                       </label>
                     </div>
                     {#if payment.method === 'mpesa'}
