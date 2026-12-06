@@ -1123,7 +1123,7 @@
                   <div class="cash-change"><span>Change</span><strong>{money(Math.max(0, Number(cashReceived || 0) - posTotal))}</strong></div>
                 {/if}
                 <button class="btn primary full" disabled={busy || !posShift || !posCart.length || (posPayments[0]?.method === 'cash' && (!cashReceived || Number(cashReceived) + 0.0001 < posTotal)) || (posPayments[0]?.method !== 'cash' && posPayments[0]?.status !== 'paid')}>Complete sale · {money(posTotal)} <span>→</span></button>
-              </form></form>
+              </form>
             </article>
           </section>
           {#if lastReceipt}
