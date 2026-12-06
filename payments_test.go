@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,17 +10,6 @@ import (
 )
 
 const testMpesaCallbackToken = "touchin-test-callback-token-0123456789abcdef"
-
-func seedMpesaIntent(t *testing.T, db *sql.DB, id, checkoutID, phone string, cents int64) {
-	t.Helper()
-	_, err := db.Exec(`INSERT INTO payment_intents
-		(id,tenant_id,provider,amount_cents,status,phone,provider_request_id,created_at,updated_at)
-		VALUES(1,1,'mpesa',?,'pending',?,?, '2026-12-06T10:00:00Z','2026-12-06T10:00:00Z')`, cents, phone, checkoutID)
-	if err == nil { return }
-	// The intent ID is fixed only to make callback assertions easy; replace it
-	// with a generated identifier if the caller already seeded another row.
-	t.Fatalf("seed payment intent %s: %v", id, err)
-}
 
 func mpesaCallbackRequest(t *testing.T, handler http.Handler, token string, callback map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
