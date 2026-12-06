@@ -218,7 +218,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /sales/{id}", wrap(s.getSaleH))
 	mux.HandleFunc("POST /sales/{id}/returns", s.requireRoles(wrap(s.createSaleReturn), "owner", "manager"))
 	mux.HandleFunc("GET /sales/{id}/returns", wrap(s.getSaleReturns))
-	mux.HandleFunc("POST /sales/{id}/void", wrap(s.voidSale))
+	mux.HandleFunc("POST /sales/{id}/void", s.requireRoles(wrap(s.voidSale), "owner", "manager"))
 
 	mux.HandleFunc("POST /expenses", s.requireRoles(wrap(s.createExpense), "owner", "manager"))
 	mux.HandleFunc("GET /expenses", wrap(s.listExpenses))
