@@ -65,6 +65,7 @@
   let posCart = [];
   let posPayments = [{ method: 'cash', amount: '', reference: '' }];
   let posShift = null;
+  let shiftReport = null;
   let shiftFloat = '0';
   let shiftClosing = '';
   $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
@@ -550,11 +551,13 @@
     try {
       const result = await api('/pos/shifts/current');
       posShift = result?.shift || null;
+      shiftReport = posShift ? await api(`/pos/shifts/${posShift.id}/report`) : null;
       const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
       await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, posShift });
     } catch (err) {
       const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
       posShift = cachedSnapshot?.posShift || null;
+      shiftReport = null;
     }
   }
 
@@ -985,6 +988,20 @@
             </section>
           {:else}
             <section class="shift-banner"><div class="shift-summary"><span class="live-dot"></span><div><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {posShift.opened_at ? new Date(posShift.opened_at).toLocaleString('en-KE') : 'today'}</span><span>Opening float {money(posShift.opening_float)} · Cash sales {money(Number(posShift.expected_cash || 0) - Number(posShift.opening_float || 0))}</span><span>Expected drawer cash <b>{money(posShift.expected_cash)}</b> · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div></div><form class="shift-close" onsubmit={endCashierShift}><label>Counted cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><div class="shift-variance" class:short={shiftCashVariance !== null && shiftCashVariance < -0.009} class:over={shiftCashVariance !== null && shiftCashVariance > 0.009}>{shiftCashVariance === null ? 'Enter drawer count to reconcile' : shiftCashVariance > 0.009 ? `Over by ${money(shiftCashVariance)}` : shiftCashVariance < -0.009 ? `Short by ${money(Math.abs(shiftCashVariance))}` : 'Drawer balances'}</div><button class="btn secondary" disabled={busy || shiftClosing === ''}>Close shift</button></form></section>
+            <section class="panel shift-report-panel">
+              <div class="panel-heading"><div><h3>Shift transaction report</h3><p>Sales linked to this cashier shift only · {shiftReport?.transaction_count || 0} transactions</p></div><span class="count-badge">{posShift.status}</span></div>
+              <div class="summary-grid">
+                <div class="summary-card"><span>Cash sales</span><strong>{money(posShift.cash_sales)}</strong></div>
+                <div class="summary-card"><span>M-Pesa</span><strong>{money(posShift.mpesa_sales)}</strong></div>
+                <div class="summary-card"><span>Card</span><strong>{money(posShift.card_sales)}</strong></div>
+                <div class="summary-card"><span>Expected drawer</span><strong>{money(posShift.expected_cash)}</strong></div>
+              </div>
+              {#if shiftReport?.sales?.length}
+                <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Time</th><th>Customer</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each shiftReport.sales as shiftSale}<tr><td class="strong">#{shiftSale.id}</td><td>{shiftSale.created_at ? new Date(shiftSale.created_at).toLocaleString('en-KE') : '—'}</td><td>{shiftSale.customer || 'Walk-in'}</td><td>{shiftSale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(shiftSale.total)}</td><td>{shiftSale.status}</td></tr>{/each}</tbody></table></div>
+              {:else}
+                <p class="empty-state">No completed sales have been recorded against this shift yet.</p>
+              {/if}
+            </section>
           {/if}
           {#if pendingOfflineSales.length || syncingOffline}
             <div class="alert warning">
