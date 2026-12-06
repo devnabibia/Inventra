@@ -71,6 +71,7 @@
   let cardPaymentStatus = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
   $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
+  $: cashSuggestions = [...new Set([Number(posTotal.toFixed(2)), ...[50, 100, 200, 500, 1000, 2000, 5000].filter(amount => amount >= posTotal)])].slice(0, 5);
   $: posCategories = [...new Set(products.map(product => String(product.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   $: filteredPosProducts = products.filter(product => {
     const query = posSearch.trim().toLowerCase();
@@ -595,7 +596,7 @@
   function addBarcodeProduct(event) {
     event.preventDefault();
     const value = posBarcode.trim().toLowerCase();
-    const product = products.find(item => String(item.sku).toLowerCase() === value);
+    const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
     if (!product) { error = 'No product matches that barcode or SKU.'; return; }
     addToCart(product); posBarcode = '';
   }
@@ -990,7 +991,7 @@
               {#if posCart.length}
                 <div class="cart-lines">
                   {#each posCart as line}
-                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => { posCart = posCart.filter(item => item.product_id !== line.product_id); if (!posCart.length) cashReceived = ''; }}>×</button></div>
+                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><div class="quantity-control"><button type="button" aria-label={`Decrease ${line.name} quantity`} onclick={() => updateCartQuantity(line.product_id, line.quantity - 1)} disabled={busy}>−</button><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><button type="button" aria-label={`Increase ${line.name} quantity`} onclick={() => updateCartQuantity(line.product_id, line.quantity + 1)} disabled={busy || line.quantity >= availableFor(line.product_id)}>＋</button></div><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => { posCart = posCart.filter(item => item.product_id !== line.product_id); if (!posCart.length) cashReceived = ''; }}>×</button></div>
                   {/each}
                 </div>
               {:else}
@@ -1000,6 +1001,7 @@
               <form class="payment-form" onsubmit={checkoutPOS}>
                 <div class="payment-heading"><strong>Cash payment</strong><span class="status-pill">Cash only</span></div>
                 <label class="cash-tender">Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
+                <div class="cash-shortcuts"><span>Quick tender</span>{#each cashSuggestions as amount}<button type="button" onclick={() => cashReceived = amount.toFixed(2)}>{amount === posTotal ? 'Exact' : money(amount)}</button>{/each}</div>
                 <div class="cash-change"><span>Change due</span><strong>{money(cashChange)}</strong></div>
                 <p class="payment-hint">The sale records the exact amount due. Change is calculated for the cashier and is not counted as extra revenue.</p>
                 <button class="btn primary full" disabled={busy || !posShift || !posCart.length || !cashReceived || Number(cashReceived) + 0.0001 < posTotal}>Complete cash sale · {money(posTotal)} <span>→</span></button>
