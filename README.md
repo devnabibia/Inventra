@@ -153,6 +153,7 @@ Set these values in Render's environment settings. Do not paste credentials into
 | `MPESA_ENV` | `sandbox` (default) or `production` |
 | `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET` | Safaricom Daraja app credentials |
 | `MPESA_SHORTCODE`, `MPESA_PASSKEY` | Paybill/till shortcode and STK passkey |
+| `MPESA_TRANSACTION_TYPE` | `CustomerPayBillOnline` (PayBill) or `CustomerBuyGoodsOnline` (Till) |
 | `MPESA_CALLBACK_BASE_URL` | Public HTTPS backend origin, e.g. `https://inventra-api-ik25.onrender.com` |
 | `MPESA_CALLBACK_TOKEN` | Long random secret path segment for the Daraja callback |
 | `STRIPE_SECRET_KEY` | Stripe secret API key |
