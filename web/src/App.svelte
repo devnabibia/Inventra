@@ -78,8 +78,12 @@
   let mpesaPhone = '';
   let paymentIntentId = '';
   let providerPaymentStatus = '';
+  let mpesaIntentAmount = 0;
   let cardIntentId = '';
   let cardPaymentStatus = '';
+  let cardIntentAmount = 0;
+  let posPaymentMethod = 'cash';
+  let cashPaymentAmount = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
   $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
   $: cashSuggestions = [...new Set([Number(posTotal.toFixed(2)), ...[50, 100, 200, 500, 1000, 2000, 5000].filter(amount => amount >= posTotal)])].slice(0, 5);
@@ -636,17 +640,24 @@
     posPayments = posPayments.filter((_, i) => i !== index);
   }
 
+  function mpesaAmountDue() {
+    return posPaymentMethod === 'split'
+      ? Math.max(0, Number((posTotal - Number(cashPaymentAmount || 0)).toFixed(2)))
+      : Number(posTotal.toFixed(2));
+  }
+
   async function startMpesaPayment() {
-    if (!posTotal || !mpesaPhone.trim()) { error = 'Enter a Kenyan mobile number and add items first.'; return; }
+    const amount = mpesaAmountDue();
+    if (!posTotal || amount <= 0 || !mpesaPhone.trim()) { error = 'Enter a Kenyan mobile number and a positive M-Pesa balance first.'; return; }
     busy = true; error = ''; notice = '';
     try {
       const result = await api('/payments/mpesa/stkpush', { method: 'POST', body: JSON.stringify({
-        amount: Number(posTotal.toFixed(2)), phone: mpesaPhone.trim(), reference: 'INVENTRA POS', description: 'Inventra POS checkout'
+        amount, phone: mpesaPhone.trim(), reference: 'TOUCHIN POS', description: 'TouchIn POS checkout'
       }) });
       paymentIntentId = result.id;
+      mpesaIntentAmount = amount;
       providerPaymentStatus = result.status;
-      posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: '' }];
-      notice = 'STK Push sent. Complete the prompt on the customer phone, then check payment status.';
+      notice = 'STK Push sent. Ask the customer to approve it on their phone, then check the status.';
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -659,7 +670,7 @@
       const result = await api('/payments/card/checkout', { method: 'POST', body: JSON.stringify({
         amount: Number(posTotal.toFixed(2)), description: 'Inventra POS checkout'
       }) });
-      cardIntentId = result.id; cardPaymentStatus = result.status;
+      cardIntentId = result.id; cardIntentAmount = Number(posTotal.toFixed(2)); cardPaymentStatus = result.status;
       if (checkoutWindow) checkoutWindow.location.href = result.checkout_url;
       else window.location.href = result.checkout_url;
       notice = 'Secure card checkout opened. Complete payment, then check its status here.';
@@ -674,7 +685,8 @@
       const result = await api(`/payments/${cardIntentId}`);
       cardPaymentStatus = result.status;
       if (result.status === 'paid') {
-        posPayments = [{ method: 'card', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${cardIntentId}` }];
+        if (cardIntentAmount !== Number(posTotal.toFixed(2))) { error = 'The cart total changed after card payment was started. Do not use that payment for this order.'; return; }
+        posPayments = [{ method: 'card', amount: cardIntentAmount.toFixed(2), reference: `INVENTRA-PAY:${cardIntentId}` }];
         notice = 'Card payment confirmed by Stripe. Complete checkout to record the sale.';
       } else if (result.status === 'failed') { error = 'Card payment was not completed.'; }
       else { notice = 'Card payment is still pending confirmation.'; }
@@ -689,7 +701,11 @@
       const result = await api(`/payments/${paymentIntentId}`);
       providerPaymentStatus = result.status;
       if (result.status === 'paid') {
-        posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${paymentIntentId}` }];
+        if (mpesaIntentAmount !== mpesaAmountDue()) { error = 'The amount due changed after the STK Push. Do not use that payment for this order.'; return; }
+        const payments = [];
+        if (posPaymentMethod === 'split' && Number(cashPaymentAmount) > 0) payments.push({ method: 'cash', amount: Number(Number(cashPaymentAmount).toFixed(2)), reference: null });
+        payments.push({ method: 'mpesa', amount: mpesaIntentAmount, reference: `INVENTRA-PAY:${paymentIntentId}` });
+        posPayments = payments;
         notice = 'M-Pesa payment confirmed by Safaricom. Complete checkout to record the sale.';
       } else if (result.status === 'failed') {
         error = 'M-Pesa payment was not completed. You can retry the STK prompt.';
@@ -702,11 +718,28 @@
     event.preventDefault();
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
     if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
-    const tendered = Number(cashReceived);
-    if (!Number.isFinite(tendered) || tendered + 0.0001 < posTotal) { error = 'Cash received must be at least the order total.'; return; }
-    const payments = [{ method: 'cash', amount: Number(posTotal.toFixed(2)), reference: null }];
-    if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
-      error = 'Payment amounts must add up to the order total.'; return;
+    const tendered = Number(cashReceived || 0);
+    let payments = [];
+    if (posPaymentMethod === 'cash') {
+      if (!Number.isFinite(tendered) || tendered + 0.0001 < posTotal) { error = 'Cash received must be at least the order total.'; return; }
+      payments = [{ method: 'cash', amount: Number(posTotal.toFixed(2)), reference: null }];
+    } else if (posPaymentMethod === 'mpesa') {
+      if (providerPaymentStatus !== 'paid' || !paymentIntentId || mpesaIntentAmount !== Number(posTotal.toFixed(2))) { error = 'Confirm the full M-Pesa payment before completing checkout.'; return; }
+      payments = [{ method: 'mpesa', amount: mpesaIntentAmount, reference: `INVENTRA-PAY:${paymentIntentId}` }];
+    } else if (posPaymentMethod === 'card') {
+      if (cardPaymentStatus !== 'paid' || !cardIntentId || cardIntentAmount !== Number(posTotal.toFixed(2))) { error = 'Confirm the card payment before completing checkout.'; return; }
+      payments = [{ method: 'card', amount: cardIntentAmount, reference: `INVENTRA-PAY:${cardIntentId}` }];
+    } else if (posPaymentMethod === 'split') {
+      const cashPart = Number(cashPaymentAmount);
+      if (!Number.isFinite(cashPart) || cashPart < 0 || cashPart >= posTotal || providerPaymentStatus !== 'paid' || !paymentIntentId || mpesaIntentAmount !== Number((posTotal - cashPart).toFixed(2))) {
+        error = 'Enter a valid cash portion and confirm the remaining M-Pesa amount before checkout.'; return;
+      }
+      payments = [];
+      if (cashPart > 0) payments.push({ method: 'cash', amount: Number(cashPart.toFixed(2)), reference: null });
+      payments.push({ method: 'mpesa', amount: mpesaIntentAmount, reference: `INVENTRA-PAY:${paymentIntentId}` });
+    }
+    if (!payments.length || payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
+      error = 'Confirmed payment amounts must add up exactly to the order total.'; return;
     }
     busy = true; error = ''; notice = '';
     const receiptLines = posCart.map(line => ({ ...line }));
@@ -718,9 +751,10 @@
         items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
         payments
       }) });
-      lastReceipt = { ...sale, receiptLines, cashReceived: tendered, changeDue: Math.max(0, tendered - posTotal) };
-      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = ''; posSearch = ''; posCategory = 'all';
-      paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
+      const cashApplied = payments.filter(line => line.method === 'cash').reduce((sum, line) => sum + Number(line.amount), 0);
+      lastReceipt = { ...sale, receiptLines, cashReceived: posPaymentMethod === 'cash' ? tendered : cashApplied, changeDue: posPaymentMethod === 'cash' ? Math.max(0, tendered - posTotal) : 0 };
+      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = ''; cashPaymentAmount = ''; posPaymentMethod = 'cash'; posSearch = ''; posCategory = 'all';
+      paymentIntentId = ''; providerPaymentStatus = ''; mpesaIntentAmount = 0; cardIntentId = ''; cardPaymentStatus = ''; cardIntentAmount = 0;
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
@@ -734,6 +768,12 @@
           items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
           payments
         };
+        // Provider payments must never be queued as offline sales: only confirmed,
+        // server-verified transactions may be committed to a sale.
+        if (payments.some(line => line.method !== 'cash')) {
+          error = 'Provider payments cannot be queued offline. Reconnect and retry checkout after payment confirmation.';
+          return;
+        }
         try {
           await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
           await refreshOfflineQueue();
@@ -1084,12 +1124,33 @@
               {/if}
               <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
               <form class="payment-form" onsubmit={checkoutPOS}>
-                <div class="payment-heading"><strong>Cash payment</strong><span class="status-pill">Cash only</span></div>
-                <label class="cash-tender">Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
-                <div class="cash-shortcuts"><span>Quick tender</span>{#each cashSuggestions as amount}<button type="button" onclick={() => cashReceived = amount.toFixed(2)}>{amount === posTotal ? 'Exact' : money(amount)}</button>{/each}</div>
-                <div class="cash-change"><span>Change due</span><strong>{money(cashChange)}</strong></div>
-                <p class="payment-hint">The sale records the exact amount due. Change is calculated for the cashier and is not counted as extra revenue.</p>
-                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || !cashReceived || Number(cashReceived) + 0.0001 < posTotal}>Complete cash sale · {money(posTotal)} <span>→</span></button>
+                <div class="payment-heading"><strong>Payment</strong><span class="status-pill">{posPaymentMethod === 'cash' ? 'Cash' : posPaymentMethod === 'mpesa' ? 'M-Pesa' : posPaymentMethod === 'card' ? 'Card' : 'Cash + M-Pesa'}</span></div>
+                <label>Payment method<select bind:value={posPaymentMethod} disabled={!posCart.length || busy} onchange={() => { paymentIntentId = ''; providerPaymentStatus = ''; mpesaIntentAmount = 0; cardIntentId = ''; cardPaymentStatus = ''; cardIntentAmount = 0; posPayments = []; }}>
+                  <option value="cash">Cash</option><option value="mpesa">M-Pesa STK Push</option><option value="card">Card (Stripe Checkout)</option><option value="split">Split: cash + M-Pesa</option>
+                </select></label>
+                {#if posPaymentMethod === 'cash'}
+                  <label class="cash-tender">Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
+                  <div class="cash-shortcuts"><span>Quick tender</span>{#each cashSuggestions as amount}<button type="button" onclick={() => cashReceived = amount.toFixed(2)}>{amount === posTotal ? 'Exact' : money(amount)}</button>{/each}</div>
+                  <div class="cash-change"><span>Change due</span><strong>{money(cashChange)}</strong></div>
+                  <p class="payment-hint">Only the exact sale total is recorded. Change is calculated for the cashier.</p>
+                {:else if posPaymentMethod === 'mpesa' || posPaymentMethod === 'split'}
+                  {#if posPaymentMethod === 'split'}
+                    <label>Cash portion (KES)<input type="number" min="0" max={Math.max(0,posTotal - 0.01)} step="0.01" bind:value={cashPaymentAmount} disabled={!posCart.length || busy} placeholder="Cash amount" /></label>
+                    <p class="payment-hint">M-Pesa balance: <strong>{money(mpesaAmountDue())}</strong></p>
+                  {/if}
+                  <label>Customer M-Pesa phone<input type="tel" bind:value={mpesaPhone} placeholder="07XXXXXXXX or 2547XXXXXXXX" required disabled={!posCart.length || busy} /></label>
+                  <button type="button" class="btn secondary full" onclick={startMpesaPayment} disabled={busy || !posCart.length || mpesaAmountDue() <= 0}>Send M-Pesa prompt · {money(mpesaAmountDue())}</button>
+                  {#if paymentIntentId}
+                    <div class="payment-status"><span>Status: <strong>{providerPaymentStatus}</strong></span><button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check M-Pesa status</button></div>
+                  {/if}
+                {:else if posPaymentMethod === 'card'}
+                  <p class="payment-hint">Open secure Stripe Checkout to collect the card payment. The sale is recorded only after Stripe confirms payment.</p>
+                  <button type="button" class="btn secondary full" onclick={startCardPayment} disabled={busy || !posCart.length}>Open secure card checkout · {money(posTotal)}</button>
+                  {#if cardIntentId}
+                    <div class="payment-status"><span>Status: <strong>{cardPaymentStatus}</strong></span><button type="button" class="btn secondary" onclick={checkCardPayment} disabled={busy}>Check card status</button></div>
+                  {/if}
+                {/if}
+                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || (posPaymentMethod === 'cash' && (!cashReceived || Number(cashReceived) + 0.0001 < posTotal)) || (posPaymentMethod === 'mpesa' && (providerPaymentStatus !== 'paid' || mpesaIntentAmount !== Number(posTotal.toFixed(2)))) || (posPaymentMethod === 'card' && (cardPaymentStatus !== 'paid' || cardIntentAmount !== Number(posTotal.toFixed(2)))) || (posPaymentMethod === 'split' && (providerPaymentStatus !== 'paid' || !cashPaymentAmount || Number(cashPaymentAmount) < 0 || Number(cashPaymentAmount) >= posTotal || mpesaIntentAmount !== mpesaAmountDue()))}>Complete sale · {money(posTotal)} <span>→</span></button>
               </form>
             </article>
           </section>
