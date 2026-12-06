@@ -260,3 +260,14 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
 .cash-change{display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding:12px;border:1px solid #ccebd9;border-radius:9px;background:#f0faf4;color:#526176;font-size:11px;font-weight:700}
 .cash-change strong{color:#16744e;font:800 18px Manrope}
 @media(max-width:520px){.pos-filters{grid-template-columns:1fr}.pos-filters select{width:100%}}
+
+/* POS quantity and cash shortcuts */
+.quantity-control{display:grid;grid-template-columns:25px 42px 25px;align-items:center;gap:3px}
+.quantity-control button{height:30px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#526176;font-size:13px;font-weight:700}
+.quantity-control button:not(:disabled):hover{border-color:#9eb3ff;background:#f5f7ff;color:var(--blue)}
+.quantity-control input{height:30px;min-width:0;padding:0 3px;text-align:center;font-size:10px}
+.cash-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px}
+.cash-shortcuts>span{margin-right:3px;color:var(--muted);font-size:9px;font-weight:700}
+.cash-shortcuts button{height:29px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#43536a;font-size:9px;font-weight:700}
+.cash-shortcuts button:hover{border-color:#9eb3ff;background:#f5f7ff}
+@media(max-width:520px){.cart-line{grid-template-columns:minmax(0,1fr) auto auto 14px}.quantity-control{grid-template-columns:23px 36px 23px}}
