@@ -35,6 +35,10 @@
   let sales = [];
   let posHistorySearch = '';
   $: posHistorySales = sales.filter(sale => [sale.id, sale.customer, sale.status].some(value => String(value ?? '').toLowerCase().includes(posHistorySearch.trim().toLowerCase())));
+  let receiptLoadingId = null;
+  $: posTodaySales = sales.filter(sale => { if (sale.status !== 'completed') return false; const date = new Date(sale.created_at); const now = new Date(); return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate(); });
+  $: posTodayRevenue = posTodaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+  $: posTodayCash = posTodaySales.reduce((sum, sale) => sum + (sale.payments || []).filter(payment => payment.method === 'cash').reduce((subtotal, payment) => subtotal + Number(payment.amount || 0), 0), 0);
   let saleReturns = [];
   let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
   $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
@@ -723,6 +727,22 @@
     finally { busy = false; }
   }
 
+  async function loadReceipt(sale) {
+    receiptLoadingId = sale.id; error = '';
+    try {
+      const detail = await api('/sales/' + sale.id);
+      const receiptLines = (detail.items || []).map(item => {
+        const product = products.find(row => Number(row.id) === Number(item.product_id));
+        return { product_id: item.product_id, name: product?.name || ('Product #' + item.product_id), sku: product?.sku || '', quantity: item.quantity, unit_price: item.unit_price };
+      });
+      const cashTender = (detail.payments || []).filter(payment => payment.method === 'cash').reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+      lastReceipt = { ...detail, receiptLines, cashReceived: cashTender, changeDue: 0 };
+      notice = 'Receipt #' + detail.id + ' loaded. You can print another copy.';
+      window.setTimeout(() => document.getElementById('pos-receipt')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    } catch (err) { error = 'Could not retrieve receipt #' + sale.id + ': ' + err.message; }
+    finally { receiptLoadingId = null; }
+  }
+
   function printReceipt() { window.print(); }
 
   async function loadSaleReturns() {
@@ -848,7 +868,7 @@
           <section class="content-grid">
             <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest completed transactions</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
               {#if sales.length}
-                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each sales.slice(0,6) as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td></tr>{/each}</tbody></table></div>
+                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th class="right">Total</th><th>Status</th><th>Receipt</th></tr></thead><tbody>{#each sales.slice(0,6) as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td><button class="text-button" onclick={() => loadReceipt(sale)} disabled={receiptLoadingId === sale.id || sale.status !== 'completed'}>{receiptLoadingId === sale.id ? 'Loading…' : 'Reprint'}</button></td></tr>{/each}</tbody></table></div>
               {:else}<div class="empty-state"><span>↗</span><strong>No sales recorded yet</strong><p>Your completed sales will appear here.</p><button class="btn secondary" onclick={() => view = 'sales'}>Record a sale</button></div>{/if}
             </article>
             <article class="panel alert-panel"><div class="panel-heading"><div><h3>Stock attention</h3><p>Products at or below reorder level</p></div><span class="count-badge">{lowStock.length}</span></div>
@@ -1024,6 +1044,12 @@
               <div class="receipt-foot">Thank you for shopping with us. Please keep this receipt for your records.</div>
             </section>
           {/if}
+          <section class="pos-day-summary">
+            <article><span>Completed sales today</span><strong>{posTodaySales.length}</strong><small>From latest loaded transactions</small></article>
+            <article><span>Today's revenue</span><strong>{money(posTodayRevenue)}</strong><small>Completed sales only</small></article>
+            <article><span>Cash collected today</span><strong>{money(posTodayCash)}</strong><small>Cash tender recorded on sales</small></article>
+            <article><span>Average sale</span><strong>{money(posTodaySales.length ? posTodayRevenue / posTodaySales.length : 0)}</strong><small>Today's completed transactions</small></article>
+          </section>
           <section class="panel pos-history-panel">
             <div class="panel-heading"><div><h3>Cashier sales history</h3><p>Latest recorded transactions for this workspace</p></div><span class="count-badge">{sales.length} loaded</span></div>
             <input class="history-search" bind:value={posHistorySearch} placeholder="Search receipt number, customer or status…" aria-label="Search cashier sales history" />
