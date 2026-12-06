@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { mountReactInsights } from './react-insights';
   import { queueSale, queuedSales, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
@@ -872,6 +873,12 @@
             <article class="metric-card"><div class="metric-top"><span>Branches</span><span class="metric-icon blue">⌂</span></div><strong>{branches.length}</strong><small>Business locations</small></article>
             <article class="metric-card"><div class="metric-top"><span>Low-stock alerts</span><span class="metric-icon orange">!</span></div><strong>{lowStock.length}</strong><small>{lowStock.length ? 'Items need replenishment' : 'Stock levels look healthy'}</small></article>
           </section>
+          <div use:mountReactInsights={{
+            todayRevenue: posTodayRevenue,
+            ordersToday: posTodaySales.length,
+            productCount: products.length,
+            lowStockCount: lowStock.length
+          }}></div>
           <section class="content-grid">
             <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest transactions from your business</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
               {#if sales.length}
