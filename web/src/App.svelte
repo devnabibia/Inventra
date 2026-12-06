@@ -88,6 +88,8 @@
   $: posCashDue = posPayments.filter(line => line.method === 'cash').reduce((sum, line) => sum + Number(line.amount || 0), 0) + (posPayments.length === 1 && posPayments[0].method === 'cash' && posPayments[0].amount === '' ? posTotal : 0);
   $: cashSuggestions = [...new Set([Number(posTotal.toFixed(2)), ...[50, 100, 200, 500, 1000, 2000, 5000].filter(amount => amount >= posTotal)])].slice(0, 5);
   $: posCategories = [...new Set(products.map(product => String(product.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  $: posQuickProducts = topProducts.slice(0, 4).map(item => products.find(product => Number(product.id) === Number(item.product_id))).filter(Boolean);
+  $: posBranchLowStock = lowStock.filter(item => Number(item.branch_id) === Number(posBranchId));
   $: filteredPosProducts = products.filter(product => {
     const query = posSearch.trim().toLowerCase();
     const matchesQuery = !query || [product.name, product.sku, product.category].some(value => String(value || '').toLowerCase().includes(query));
@@ -809,6 +811,24 @@
     finally { receiptLoadingId = null; }
   }
 
+  async function shareReceipt() {
+    if (!lastReceipt) return;
+    const lines = (lastReceipt.receiptLines || []).map(line => `${line.name} × ${line.quantity} — ${money(line.unit_price * line.quantity)}`);
+    const message = [
+      user?.business_name || 'INVENTRA',
+      `Receipt #${lastReceipt.id}`,
+      lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now',
+      ...lines,
+      `Total: ${money(lastReceipt.total)}`,
+      `Payment: ${lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(', ') || 'CASH'}`
+    ].join('\n');
+    try {
+      if (navigator.share) { await navigator.share({ title: `Receipt #${lastReceipt.id}`, text: message }); notice = 'Receipt shared.'; }
+      else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(message); notice = 'Receipt details copied. Paste them into WhatsApp or a message.'; }
+      else throw new Error('Sharing is not available in this browser. Use Print receipt instead.');
+    } catch (err) { if (err.name !== 'AbortError') error = err.message || 'Could not share receipt.'; }
+  }
+
   function printReceipt() { window.print(); }
 
   async function loadSaleReturns() {
@@ -1068,9 +1088,12 @@
             <div class="pos-active-shift"><span><i class="live-dot"></i> Shift open · {branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'}</span><button class="text-button" onclick={() => view = 'reports'}>Shift reports & close →</button></div>
           {/if}
           {#if pendingOfflineSales.length || syncingOffline}
-            <div class="alert warning">
-              {#if syncingOffline}Synchronising offline sales…{:else}{pendingOfflineSales.length} sale(s) saved on this device and awaiting server confirmation.{/if}
-              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Sync now</button>
+            <div class="alert warning offline-queue">
+              <div><strong>{syncingOffline ? 'Synchronising offline sales…' : `${pendingOfflineSales.length} offline sale(s) awaiting confirmation`}</strong><p>Saved on this device. They are not included in reports until the server confirms them.</p></div>
+              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Retry sync</button>
+              {#each pendingOfflineSales as item}
+                <div class="offline-queue-item"><span>Saved {new Date(item.createdAt).toLocaleString('en-KE')} · {(item.payload?.items || []).length} item line(s)</span><span class="status-pill">{item.status || 'queued'}</span>{#if item.lastError}<small>{item.lastError}</small>{/if}</div>
+              {/each}
             </div>
           {/if}
           <section class="pos-layout">
@@ -1079,6 +1102,12 @@
               <label class="pos-branch">Selling branch<select bind:value={posBranchId} disabled={!!posShift}>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
               <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
               <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
+              {#if posBranchLowStock.length}
+                <div class="pos-stock-alert"><strong>{posBranchLowStock.length} low-stock item(s)</strong><span>Review replenishment in Reports</span></div>
+              {/if}
+              {#if posQuickProducts.length && !posSearch.trim() && posCategory === 'all'}
+                <div class="pos-quick-picks"><span>Quick picks</span>{#each posQuickProducts as product}<button type="button" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>{product.name} <b>{money(product.unit_price)}</b></button>{/each}</div>
+              {/if}
               <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
               <div class="pos-products">
                 {#each filteredPosProducts as product}
@@ -1129,21 +1158,7 @@
           {#if lastReceipt}
             <section class="panel receipt-panel" id="pos-receipt">
               <div class="receipt-brand"><strong>{user?.business_name || 'INVENTRA'}</strong><span>SALES RECEIPT</span></div>
-              <div class="receipt-head"><div><span class="eyebrow">RECEIPT #{lastReceipt.id}</span><h3>Sale #{lastReceipt.id}</h3><p>{lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now'}</p><p>{branches.find(branch => Number(branch.id) === Number(lastReceipt.branch_id || posBranchId))?.name || 'Business branch'} · {lastReceipt.customer || 'Walk-in customer'}</p><p>Served by {user?.full_name || user?.email || 'Cashier'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
-              <div class="receipt-columns"><span>Item</span><span>Qty</span><span>Unit</span><span>Total</span></div>
-              {#each lastReceipt.receiptLines as line}<div class="receipt-item"><span>{line.name}<small>{line.sku || ''}</small></span><span>{line.quantity}</span><span>{money(line.unit_price)}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
-              <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
-              {#if lastReceipt.cashReceived > 0}
-                {#if lastReceipt.historical}<div class="receipt-line"><span>Cash payment recorded</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>Not recorded</strong></div>{:else}<div class="receipt-line"><span>Cash received</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>{money(lastReceipt.changeDue)}</strong></div>{/if}
-              {/if}
-              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ') || 'CASH'}</p>
-              <div class="receipt-foot">Thank you for shopping with us. Please keep this receipt for your records.</div>
-            </section>
-          {/if}
-          {#if lastReceipt}
-            <section class="panel receipt-panel" id="pos-receipt">
-              <div class="receipt-brand"><strong>{user?.business_name || 'INVENTRA'}</strong><span>SALES RECEIPT</span></div>
-              <div class="receipt-head"><div><span class="eyebrow">RECEIPT #{lastReceipt.id}</span><h3>Sale #{lastReceipt.id}</h3><p>{lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now'}</p><p>{branches.find(branch => Number(branch.id) === Number(lastReceipt.branch_id || posBranchId))?.name || 'Business branch'} · {lastReceipt.customer || 'Walk-in customer'}</p><p>Served by {user?.full_name || user?.email || 'Cashier'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
+              <div class="receipt-head"><div><span class="eyebrow">RECEIPT #{lastReceipt.id}</span><h3>Sale #{lastReceipt.id}</h3><p>{lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now'}</p><p>{branches.find(branch => Number(branch.id) === Number(lastReceipt.branch_id || posBranchId))?.name || 'Business branch'} · {lastReceipt.customer || 'Walk-in customer'}</p><p>Served by {user?.full_name || user?.email || 'Cashier'}</p></div><div class="receipt-actions"><button class="btn secondary" onclick={printReceipt}>Print receipt</button><button class="btn secondary" onclick={shareReceipt}>Share receipt</button></div></div>
               <div class="receipt-columns"><span>Item</span><span>Qty</span><span>Unit</span><span>Total</span></div>
               {#each lastReceipt.receiptLines as line}<div class="receipt-item"><span>{line.name}<small>{line.sku || ''}</small></span><span>{line.quantity}</span><span>{money(line.unit_price)}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
               <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
