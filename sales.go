@@ -167,7 +167,7 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 
 	var saleID int64
 	// Everything happens in one transaction: if any line lacks stock, nothing is saved.
-	err := withTx(s.db, func(tx dbtx) error {
+	err = withTx(s.db, func(tx dbtx) error {
 		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil {
 			return err
 		}
