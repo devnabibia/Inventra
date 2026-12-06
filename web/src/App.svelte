@@ -53,6 +53,9 @@
   let posCustomer = '';
   let posCustomerId = '';
   let posBarcode = '';
+  let posSearch = '';
+  let posCategory = 'all';
+  let cashReceived = '';
   let posCart = [];
   let posPayments = [{ method: 'cash', amount: '', reference: '' }];
   let posShift = null;
@@ -67,6 +70,14 @@
   let cardIntentId = '';
   let cardPaymentStatus = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
+  $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
+  $: posCategories = [...new Set(products.map(product => String(product.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  $: filteredPosProducts = products.filter(product => {
+    const query = posSearch.trim().toLowerCase();
+    const matchesQuery = !query || [product.name, product.sku, product.category].some(value => String(value || '').toLowerCase().includes(query));
+    const matchesCategory = posCategory === 'all' || String(product.category || '') === posCategory;
+    return matchesQuery && matchesCategory;
+  });
 
   const nav = [
     { id: 'overview', label: 'Overview', icon: '◫' },
@@ -590,7 +601,7 @@
   }
 
   function addPaymentLine() {
-    posPayments = [...posPayments, { method: 'mpesa', amount: '', reference: '' }];
+    posPayments = [...posPayments, { method: 'cash', amount: '', reference: '' }];
   }
 
   function removePaymentLine(index) {
@@ -664,8 +675,9 @@
     event.preventDefault();
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
     if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
-    const payments = posPayments.map(line => ({ method: line.method, amount: Number(line.amount), reference: line.reference?.trim() || null }));
-    if (payments.length === 1 && (!payments[0].amount || payments[0].amount <= 0)) payments[0].amount = Number(posTotal.toFixed(2));
+    const tendered = Number(cashReceived);
+    if (!Number.isFinite(tendered) || tendered + 0.0001 < posTotal) { error = 'Cash received must be at least the order total.'; return; }
+    const payments = [{ method: 'cash', amount: Number(posTotal.toFixed(2)), reference: null }];
     if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
       error = 'Payment amounts must add up to the order total.'; return;
     }
@@ -680,7 +692,7 @@
         payments
       }) });
       lastReceipt = { ...sale, receiptLines };
-      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }];
+      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = ''; posSearch = ''; posCategory = 'all';
       paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
@@ -698,7 +710,7 @@
         try {
           await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
           await refreshOfflineQueue();
-          posCart = []; posCustomer = ''; posCustomerId = '';
+          posCart = []; posCustomer = ''; posCustomerId = ''; cashReceived = '';
           notice = 'Connection lost. Sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
           error = '';
         } catch (queueError) { error = `Could not save offline sale: ${queueError.message}`; }
@@ -961,12 +973,15 @@
               <div class="panel-heading"><div><h3>Product catalogue</h3><p>Tap an item to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
               <label class="pos-branch">Selling branch<select bind:value={posBranchId} disabled={!!posShift}>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
               <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
+              <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
+              <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
               <div class="pos-products">
-                {#each products as product}
+                {#each filteredPosProducts as product}
                   <button class="pos-product" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>
                     <span class="pos-product-icon">{product.name.slice(0,1).toUpperCase()}</span><strong>{product.name}</strong><small>{product.sku}</small><b>{money(product.unit_price)}</b><em>{availableFor(product.id)} available</em>
                   </button>
                 {/each}
+                {#if !filteredPosProducts.length}<div class="empty-state small"><strong>No matching products</strong><p>Try another product name, SKU or category.</p></div>{/if}
               </div>
             </article>
             <article class="panel pos-checkout">
@@ -983,23 +998,11 @@
               {/if}
               <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
               <form class="payment-form" onsubmit={checkoutPOS}>
-                <div class="payment-heading"><strong>Payment</strong><button type="button" class="text-button" onclick={addPaymentLine} disabled={!posShift}>＋ Split payment</button></div>
-                <div class="provider-payment">
-                  <label>M-Pesa phone number<input bind:value={mpesaPhone} inputmode="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" /></label>
-                  <div class="provider-actions">
-                    <button type="button" class="btn secondary" onclick={startMpesaPayment} disabled={busy || !posShift || !posCart.length}>Send M-Pesa STK Push</button>
-                    {#if paymentIntentId}<button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check M-Pesa</button><span class="status-pill">{providerPaymentStatus}</span>{/if}
-                    <button type="button" class="btn secondary" onclick={startCardPayment} disabled={busy || !posShift || !posCart.length}>Pay by card</button>
-                    {#if cardIntentId}<button type="button" class="btn secondary" onclick={checkCardPayment} disabled={busy}>Check card</button><span class="status-pill">{cardPaymentStatus}</span>{/if}
-                  </div>
-                  <p class="payment-hint">M-Pesa checkout is confirmed by the Daraja callback before the sale can use the payment intent.</p>
-                </div>
-                {#each posPayments as payment, i}
-                  <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><input aria-label="Payment reference" bind:value={payment.reference} placeholder="Reference (optional)" /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
-                {/each}
-                <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
-                <p class="payment-hint">Cash remains available. Card gateway checkout is enabled through the payment API once Stripe credentials and webhook are configured.</p>
-                <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
+                <div class="payment-heading"><strong>Cash payment</strong><span class="status-pill">Cash only</span></div>
+                <label class="cash-tender">Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
+                <div class="cash-change"><span>Change due</span><strong>{money(cashChange)}</strong></div>
+                <p class="payment-hint">The sale records the exact amount due. Change is calculated for the cashier and is not counted as extra revenue.</p>
+                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || !cashReceived || Number(cashReceived) + 0.0001 < posTotal}>Complete cash sale · {money(posTotal)} <span>→</span></button>
               </form>
             </article>
           </section>
