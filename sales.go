@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -128,10 +131,18 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 	if len(idempotencyKey) > 128 {
 		return errf(http.StatusUnprocessableEntity, "Idempotency-Key must be at most 128 characters")
 	}
+	requestBytes, err := json.Marshal(in)
+	if err != nil { return err }
+	requestDigest := sha256.Sum256(requestBytes)
+	requestHash := hex.EncodeToString(requestDigest[:])
 	if idempotencyKey != "" {
 		var existingID int64
-		err := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID)
+		var existingHash string
+		err := s.db.QueryRow(`SELECT sale_id, request_hash FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID, &existingHash)
 		if err == nil {
+			if existingHash != "" && existingHash != requestHash {
+				return errf(http.StatusConflict, "Idempotency-Key was already used for a different checkout")
+			}
 			existing, getErr := getSale(s.db, existingID, tenantIDFromRequest(r))
 			if getErr != nil { return getErr }
 			return writeJSON(w, http.StatusOK, existing)
@@ -223,7 +234,7 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 			if _, err := tx.Exec(`INSERT INTO sale_payments(tenant_id, sale_id, cashier_shift_id, method, amount_cents, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, tenantIDFromRequest(r), saleID, shiftValue, strings.ToLower(strings.TrimSpace(payment.Method)), toCents(payment.Amount), payment.Reference, ts(time.Now())); err != nil { return err }
 		}
 		if idempotencyKey != "" {
-			if _, err := tx.Exec(`INSERT INTO sale_idempotency(tenant_id,idempotency_key,sale_id,created_at) VALUES (?,?,?,?)`, tenantIDFromRequest(r), idempotencyKey, saleID, ts(time.Now())); err != nil { return err }
+			if _, err := tx.Exec(`INSERT INTO sale_idempotency(tenant_id,idempotency_key,sale_id,request_hash,created_at) VALUES (?,?,?,?,?)`, tenantIDFromRequest(r), idempotencyKey, saleID, requestHash, ts(time.Now())); err != nil { return err }
 		}
 		return nil
 	})
@@ -232,7 +243,11 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		// transaction began. Return that committed sale instead of duplicating it.
 		if idempotencyKey != "" {
 			var existingID int64
-			if lookupErr := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID); lookupErr == nil {
+			var existingHash string
+			if lookupErr := s.db.QueryRow(`SELECT sale_id, request_hash FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`, tenantIDFromRequest(r), idempotencyKey).Scan(&existingID, &existingHash); lookupErr == nil {
+				if existingHash != "" && existingHash != requestHash {
+					return errf(http.StatusConflict, "Idempotency-Key was already used for a different checkout")
+				}
 				existing, getErr := getSale(s.db, existingID, tenantIDFromRequest(r))
 				if getErr != nil { return getErr }
 				return writeJSON(w, http.StatusOK, existing)
