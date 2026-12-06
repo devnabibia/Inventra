@@ -33,6 +33,9 @@
   let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
   let stock = [];
   let sales = [];
+  let posHistorySearch = '';
+  $: posHistorySales = sales.filter(sale => [sale.id, sale.customer, sale.status].some(value => String(value ?? '').toLowerCase().includes(posHistorySearch.trim().toLowerCase())));
+  $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
   let saleReturns = [];
   let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
   $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
@@ -198,7 +201,7 @@
     try {
       const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows, customerRows] = await Promise.all([
         api('/branches'), api('/products?limit=500'), api('/stock?limit=500'),
-        api('/sales?limit=10'), api('/reports/sales-summary?group_by=day'),
+        api('/sales?limit=100'), api('/reports/sales-summary?group_by=day'),
         api('/reports/low-stock'), api('/reports/top-products?by=revenue&limit=5'),
         api('/customers?limit=100')
       ]);
@@ -564,7 +567,7 @@
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
       const result = await api(`/pos/shifts/${posShift.id}/close`, { method: 'POST', body: JSON.stringify({ closing_count: Number(shiftClosing) }) });
-      posShift = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`;
+      posShift = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`; await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -961,7 +964,7 @@
               </form>
             </section>
           {:else}
-            <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Expected cash {money(posShift.expected_cash)} · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
+            <section class="shift-banner"><div class="shift-summary"><span class="live-dot"></span><div><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {posShift.opened_at ? new Date(posShift.opened_at).toLocaleString('en-KE') : 'today'}</span><span>Opening float {money(posShift.opening_float)} · Cash sales {money(Number(posShift.expected_cash || 0) - Number(posShift.opening_float || 0))}</span><span>Expected drawer cash <b>{money(posShift.expected_cash)}</b> · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div></div><form class="shift-close" onsubmit={endCashierShift}><label>Counted cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><div class="shift-variance" class:short={shiftCashVariance !== null && shiftCashVariance < -0.009} class:over={shiftCashVariance !== null && shiftCashVariance > 0.009}>{shiftCashVariance === null ? 'Enter drawer count to reconcile' : shiftCashVariance > 0.009 ? `Over by ${money(shiftCashVariance)}` : shiftCashVariance < -0.009 ? `Short by ${money(Math.abs(shiftCashVariance))}` : 'Drawer balances'}</div><button class="btn secondary" disabled={busy || shiftClosing === ''}>Close shift</button></form></section>
           {/if}
           {#if pendingOfflineSales.length || syncingOffline}
             <div class="alert warning">
@@ -1010,14 +1013,24 @@
           </section>
           {#if lastReceipt}
             <section class="panel receipt-panel" id="pos-receipt">
-              <div class="receipt-head"><div><span class="eyebrow">INVENTRA RECEIPT</span><h3>Sale #{lastReceipt.id}</h3><p>{dateLabel(lastReceipt.created_at)} · {lastReceipt.customer || 'Walk-in customer'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
-              {#each lastReceipt.receiptLines as line}<div class="receipt-line"><span>{line.name} × {line.quantity}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
+              <div class="receipt-brand"><strong>{user?.business_name || 'INVENTRA'}</strong><span>SALES RECEIPT</span></div>
+              <div class="receipt-head"><div><span class="eyebrow">RECEIPT #{lastReceipt.id}</span><h3>Sale #{lastReceipt.id}</h3><p>{lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now'}</p><p>{branches.find(branch => Number(branch.id) === Number(lastReceipt.branch_id || posBranchId))?.name || 'Business branch'} · {lastReceipt.customer || 'Walk-in customer'}</p><p>Served by {user?.full_name || user?.email || 'Cashier'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
+              <div class="receipt-columns"><span>Item</span><span>Qty</span><span>Unit</span><span>Total</span></div>
+              {#each lastReceipt.receiptLines as line}<div class="receipt-item"><span>{line.name}<small>{line.sku || ''}</small></span><span>{line.quantity}</span><span>{money(line.unit_price)}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
               <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
               <div class="receipt-line"><span>Cash received</span><strong>{money(lastReceipt.cashReceived)}</strong></div>
-              <div class="receipt-line"><span>Change</span><strong>{money(lastReceipt.changeDue)}</strong></div>
-              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
+              <div class="receipt-line"><span>Change due</span><strong>{money(lastReceipt.changeDue)}</strong></div>
+              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ') || 'CASH'}</p>
+              <div class="receipt-foot">Thank you for shopping with us. Please keep this receipt for your records.</div>
             </section>
           {/if}
+          <section class="panel pos-history-panel">
+            <div class="panel-heading"><div><h3>Cashier sales history</h3><p>Latest recorded transactions for this workspace</p></div><span class="count-badge">{sales.length} loaded</span></div>
+            <input class="history-search" bind:value={posHistorySearch} placeholder="Search receipt number, customer or status…" aria-label="Search cashier sales history" />
+            {#if posHistorySales.length}
+              <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Customer</th><th>Date</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each posHistorySales as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{sale.created_at ? new Date(sale.created_at).toLocaleString('en-KE') : '—'}</td><td>{sale.payment_method || sale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td></tr>{/each}</tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No matching sales</strong><p>Try another receipt number or customer name.</p></div>{/if}
+          </section>
         {:else if view === 'finance'}
           <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
           <section class="metric-grid report-metrics">
