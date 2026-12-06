@@ -1160,7 +1160,7 @@
                       <p class="payment-hint">Provider payment confirmed. It will be attached to the sale when checkout completes.</p>
                     {/if}
                     {#if posPayments.length > 1}
-                      <button type="button" class="text-button danger-text" onclick={() => removePaymentLine(index)} disabled={busy}>Remove payment line</button>
+                      <button type="button" class="text-button danger-text" onclick={() => removePaymentLine(index)} disabled={busy || payment.status === 'pending' || payment.status === 'paid'}>Remove payment line</button>
                     {/if}
                   </div>
                 {/each}
