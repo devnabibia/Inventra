@@ -82,6 +82,8 @@
   let cardPaymentStatus = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
   $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
+  $: posPaymentsTotal = posPayments.reduce((sum, line, index) => sum + paymentLineAmount(line, index), 0);
+  $: posCashDue = posPayments.filter(line => line.method === 'cash').reduce((sum, line, index) => sum + paymentLineAmount(line, posPayments.indexOf(line)), 0);
   $: cashSuggestions = [...new Set([Number(posTotal.toFixed(2)), ...[50, 100, 200, 500, 1000, 2000, 5000].filter(amount => amount >= posTotal)])].slice(0, 5);
   $: posCategories = [...new Set(products.map(product => String(product.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   $: filteredPosProducts = products.filter(product => {
@@ -1113,12 +1115,59 @@
               {/if}
               <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
               <form class="payment-form" onsubmit={checkoutPOS}>
-                <div class="payment-heading"><strong>Cash payment</strong><span class="status-pill">Cash only</span></div>
-                <label class="cash-tender">Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
-                <div class="cash-shortcuts"><span>Quick tender</span>{#each cashSuggestions as amount}<button type="button" onclick={() => cashReceived = amount.toFixed(2)}>{amount === posTotal ? 'Exact' : money(amount)}</button>{/each}</div>
-                <div class="cash-change"><span>Change due</span><strong>{money(cashChange)}</strong></div>
-                <p class="payment-hint">The sale records the exact amount due. Change is calculated for the cashier and is not counted as extra revenue.</p>
-                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || !cashReceived || Number(cashReceived) + 0.0001 < posTotal}>Complete cash sale · {money(posTotal)} <span>→</span></button>
+                <div class="payment-heading"><strong>Payment</strong><span class="status-pill">KES</span></div>
+                {#each posPayments as payment, index}
+                  <div class="payment-provider-line">
+                    <div class="field-row">
+                      <label>Method
+                        <select value={payment.method} onchange={event => updatePaymentLine(index, { method: event.currentTarget.value, reference: '', intentId: '', status: '' })}>
+                          <option value="cash">Cash</option>
+                          <option value="mpesa">M-Pesa</option>
+                          <option value="card">Card</option>
+                        </select>
+                      </label>
+                      <label>Amount (KES)
+                        <input type="number" min="0.01" step="0.01" value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : '0.00'} oninput={event => updatePaymentLine(index, { amount: event.currentTarget.value })} required disabled={!posCart.length || payment.status === 'pending'} />
+                      </label>
+                    </div>
+                    {#if payment.method === 'mpesa'}
+                      <label>Customer M-Pesa number
+                        <input type="tel" bind:value={mpesaPhone} placeholder="07XXXXXXXX or 2547XXXXXXXX" autocomplete="tel" required />
+                      </label>
+                      <div class="payment-provider-actions">
+                        <button type="button" class="btn secondary" onclick={() => startMpesaPayment(index)} disabled={busy || !posCart.length || payment.status === 'pending'}>{payment.intentId ? 'Send new STK prompt' : 'Send STK Push'}</button>
+                        {#if payment.intentId}
+                          <button type="button" class="btn secondary" onclick={() => checkProviderPayment(index)} disabled={busy}>Check payment</button>
+                          <span class="status-pill">{payment.status || 'pending'}</span>
+                        {/if}
+                      </div>
+                    {:else if payment.method === 'card'}
+                      <div class="payment-provider-actions">
+                        <button type="button" class="btn secondary" onclick={() => startCardPayment(index)} disabled={busy || !posCart.length || payment.status === 'pending'}>{payment.intentId ? 'Start new card checkout' : 'Pay by card'}</button>
+                        {#if payment.intentId}
+                          <button type="button" class="btn secondary" onclick={() => checkProviderPayment(index)} disabled={busy}>Check payment</button>
+                          <span class="status-pill">{payment.status || 'pending'}</span>
+                        {/if}
+                      </div>
+                    {/if}
+                    {#if payment.reference?.startsWith('INVENTRA-PAY:')}
+                      <p class="payment-hint">Provider payment confirmed. It will be attached to the sale when checkout completes.</p>
+                    {/if}
+                    {#if posPayments.length > 1}
+                      <button type="button" class="text-button danger-text" onclick={() => removePaymentLine(index)} disabled={busy}>Remove payment line</button>
+                    {/if}
+                  </div>
+                {/each}
+                <button type="button" class="text-button" onclick={addPaymentLine} disabled={busy || !posCart.length}>+ Add split payment</button>
+                {#if posPayments.some(payment => payment.method === 'cash')}
+                  <label class="cash-tender">Cash received (KES)
+                    <input type="number" min={posCashDue.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posCashDue.toFixed(2)} required disabled={!posCart.length} />
+                  </label>
+                  <div class="cash-change"><span>Cash change due</span><strong>{money(Math.max(0, Number(cashReceived || 0) - posCashDue))}</strong></div>
+                {/if}
+                <div class="cash-change"><span>Payment allocation</span><strong>{money(posPaymentsTotal)} / {money(posTotal)}</strong></div>
+                <p class="payment-hint">M-Pesa and card payments must be confirmed by the provider before checkout. Split payments are supported; all payment amounts must add up exactly to the sale total.</p>
+                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || Math.abs(posPaymentsTotal - posTotal) > 0.009 || posPayments.some(payment => payment.method !== 'cash' && payment.status !== 'paid') || (posCashDue > 0 && (!cashReceived || Number(cashReceived) + 0.0001 < posCashDue))}>Complete sale · {money(posTotal)} <span>→</span></button>
               </form>
             </article>
           </section>
