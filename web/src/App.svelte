@@ -81,6 +81,7 @@
   let cardIntentId = '';
   let cardPaymentStatus = '';
   let posCheckoutKey = '';
+  let paymentConfig = { mpesa_available: false, card_available: false };
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
   $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
   $: posPaymentsTotal = posPayments.reduce((sum, line) => sum + Number(line.amount || 0), 0) + (posPayments.length === 1 && posPayments[0].amount === '' ? posTotal : 0);
@@ -135,6 +136,14 @@
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
     return payload;
+  }
+
+  async function loadPaymentConfig() {
+    try {
+      paymentConfig = await api('/payments/config');
+    } catch {
+      paymentConfig = { mpesa_available: false, card_available: false };
+    }
   }
 
   async function loadMemberships() {
@@ -264,6 +273,7 @@
       authForm.password = '';
       notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
       await loadMemberships();
+      await loadPaymentConfig();
       await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -838,7 +848,7 @@
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
-      loadMemberships().then(refreshData).then(loadCurrentShift).then(refreshOfflineQueue).then(syncOfflineSales);
+      loadMemberships().then(loadPaymentConfig).then(refreshData).then(loadCurrentShift).then(refreshOfflineQueue).then(syncOfflineSales);
     }
     return () => window.removeEventListener('online', onlineHandler);
   });
@@ -1128,8 +1138,8 @@
                       <label>Method
                         <select value={payment.method} onchange={event => updatePaymentLine(index, { method: event.currentTarget.value, reference: '', intentId: '', status: '' })} disabled={payment.status === 'pending' || payment.status === 'paid'}>
                           <option value="cash">Cash</option>
-                          <option value="mpesa">M-Pesa</option>
-                          <option value="card">Card</option>
+                          <option value="mpesa" disabled={!paymentConfig.mpesa_available}>M-Pesa{paymentConfig.mpesa_available ? '' : ' (not configured)'}</option>
+                          <option value="card" disabled={!paymentConfig.card_available}>Card{paymentConfig.card_available ? '' : ' (not configured)'}</option>
                         </select>
                       </label>
                       <label>Amount (KES)
@@ -1164,6 +1174,9 @@
                     {/if}
                   </div>
                 {/each}
+                {#if !paymentConfig.mpesa_available || !paymentConfig.card_available}
+                  <p class="payment-hint">{!paymentConfig.mpesa_available ? 'M-Pesa requires Daraja credentials and an HTTPS callback configured on the backend.' : ''}{!paymentConfig.mpesa_available && !paymentConfig.card_available ? ' ' : ''}{!paymentConfig.card_available ? 'Card checkout requires Stripe credentials and a signed webhook configured on the backend.' : ''}</p>
+                {/if}
                 <button type="button" class="text-button" onclick={addPaymentLine} disabled={busy || !posCart.length}>+ Add split payment</button>
                 {#if posPayments.some(payment => payment.method === 'cash')}
                   <label class="cash-tender">Cash received (KES)
