@@ -759,7 +759,6 @@
       if (containsProviderPayment) {
         error = `Payment may already have been received. Keep this checkout open, check your connection, and retry the sale before starting another payment. Details: ${err.message}`;
       } else if (err instanceof TypeError || !navigator.onLine) {
-        const key = crypto.randomUUID();
         const payload = {
           branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
           customer_id: posCustomerId ? Number(posCustomerId) : null,
