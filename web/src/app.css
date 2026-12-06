@@ -250,3 +250,13 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
   #pos-receipt{position:absolute;inset:0;width:100%;max-width:none;border:0;box-shadow:none}
   #pos-receipt button{display:none!important}
 }
+
+/* POS cashier search and cash tender */
+.pos-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,.55fr);gap:8px;margin:0 0 7px}
+.pos-filters input,.pos-filters select{height:39px;min-width:0;font-size:11px}
+.pos-results-count{margin:0 0 10px;color:var(--muted);font-size:9px}
+.cash-tender{display:grid;gap:7px;color:#526176;font-size:10px;font-weight:700}
+.cash-tender input{height:42px;font-size:14px;font-weight:700}
+.cash-change{display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding:12px;border:1px solid #ccebd9;border-radius:9px;background:#f0faf4;color:#526176;font-size:11px;font-weight:700}
+.cash-change strong{color:#16744e;font:800 18px Manrope}
+@media(max-width:520px){.pos-filters{grid-template-columns:1fr}.pos-filters select{width:100%}}
