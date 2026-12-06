@@ -1309,38 +1309,26 @@
             {:else}<div class="empty-state small"><strong>No matching sales</strong><p>Try another receipt number or customer name.</p></div>{/if}
           </section>
 </section>
-          {:else}
-            <section class="shift-banner"><div class="shift-summary"><span class="live-dot"></span><div><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {posShift.opened_at ? new Date(posShift.opened_at).toLocaleString('en-KE') : 'today'}</span><span>Opening float {money(posShift.opening_float)} · Cash sales {money(Number(posShift.expected_cash || 0) - Number(posShift.opening_float || 0))}</span><span>Expected drawer cash <b>{money(posShift.expected_cash)}</b> · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div></div><form class="shift-close" onsubmit={endCashierShift}><label>Counted cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><div class="shift-variance" class:short={shiftCashVariance !== null && shiftCashVariance < -0.009} class:over={shiftCashVariance !== null && shiftCashVariance > 0.009}>{shiftCashVariance === null ? 'Enter drawer count to reconcile' : shiftCashVariance > 0.009 ? `Over by ${money(shiftCashVariance)}` : shiftCashVariance < -0.009 ? `Short by ${money(Math.abs(shiftCashVariance))}` : 'Drawer balances'}</div><button class="btn secondary" disabled={busy || shiftClosing === ''}>Close shift</button></form></section>
+          {#if posShift}
             <section class="panel shift-report-panel">
-              <div class="panel-heading"><div><h3>Shift transaction report</h3><p>Sales linked to this cashier shift only · {shiftReport?.transaction_count || 0} transactions</p></div><span class="count-badge">{posShift.status}</span></div>
+              <div class="panel-heading"><div><h3>Cashier shift</h3><p>Close the current shift and reconcile the cash drawer.</p></div><span class="status-pill">Open</span></div>
               <div class="shift-report-summary">
                 <div class="summary-card"><span>Cash sales</span><strong>{money(posShift.cash_sales)}</strong></div>
                 <div class="summary-card"><span>M-Pesa</span><strong>{money(posShift.mpesa_sales)}</strong></div>
                 <div class="summary-card"><span>Card</span><strong>{money(posShift.card_sales)}</strong></div>
                 <div class="summary-card"><span>Expected drawer</span><strong>{money(posShift.expected_cash)}</strong></div>
               </div>
-              {#if shiftReport?.sales?.length}
-                <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Time</th><th>Customer</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each shiftReport.sales as shiftSale}<tr><td class="strong">#{shiftSale.id}</td><td>{shiftSale.created_at ? new Date(shiftSale.created_at).toLocaleString('en-KE') : '—'}</td><td>{shiftSale.customer || 'Walk-in'}</td><td>{shiftSale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(shiftSale.total)}</td><td>{shiftSale.status}</td></tr>{/each}</tbody></table></div>
-              {:else}
-                <p class="empty-state">No completed sales have been recorded against this shift yet.</p>
-              {/if}
+              <form class="shift-close" onsubmit={endCashierShift}>
+                <label>Counted cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label>
+                <div class="shift-variance" class:short={shiftCashVariance !== null && shiftCashVariance < -0.009} class:over={shiftCashVariance !== null && shiftCashVariance > 0.009}>{shiftCashVariance === null ? 'Enter drawer count to reconcile' : shiftCashVariance > 0.009 ? 'Over by ' + money(shiftCashVariance) : shiftCashVariance < -0.009 ? 'Short by ' + money(Math.abs(shiftCashVariance)) : 'Drawer balances'}</div>
+                <button class="btn secondary" disabled={busy || shiftClosing === ''}>Close shift</button>
+              </form>
+            </section>
+          {:else if lastClosedShift}
+            <section class="panel shift-report-panel"><div class="panel-heading"><div><h3>Last closed shift</h3><p>Shift #{lastClosedShift.id} · {lastClosedShiftReport?.transaction_count || 0} transactions</p></div><span class="status-pill">Closed</span></div>
+              <div class="shift-report-summary"><div class="summary-card"><span>Cash sales</span><strong>{money(lastClosedShift.cash_sales)}</strong></div><div class="summary-card"><span>M-Pesa</span><strong>{money(lastClosedShift.mpesa_sales)}</strong></div><div class="summary-card"><span>Card</span><strong>{money(lastClosedShift.card_sales)}</strong></div><div class="summary-card"><span>Cash variance</span><strong>{money(lastClosedShift.cash_difference || 0)}</strong></div></div>
             </section>
           {/if}
-          {#if !posShift && lastClosedShift}
-            <section class="panel shift-report-panel">
-              <div class="panel-heading"><div><h3>Last closed shift report</h3><p>Shift #{lastClosedShift.id} · {lastClosedShiftReport?.transaction_count || 0} linked transactions · Closed {lastClosedShift.closed_at ? new Date(lastClosedShift.closed_at).toLocaleString('en-KE') : 'just now'}</p></div><span class="count-badge">Closed</span></div>
-              <div class="shift-report-summary">
-                <div class="metric-card"><span>Cash sales</span><strong>{money(lastClosedShift.cash_sales)}</strong></div>
-                <div class="metric-card"><span>M-Pesa</span><strong>{money(lastClosedShift.mpesa_sales)}</strong></div>
-                <div class="metric-card"><span>Card</span><strong>{money(lastClosedShift.card_sales)}</strong></div>
-                <div class="metric-card"><span>Cash variance</span><strong>{money(lastClosedShift.cash_difference || 0)}</strong></div>
-              </div>
-              {#if lastClosedShiftReport?.sales?.length}
-                <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Time</th><th>Customer</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each lastClosedShiftReport.sales as shiftSale}<tr><td class="strong">#{shiftSale.id}</td><td>{shiftSale.created_at ? new Date(shiftSale.created_at).toLocaleString('en-KE') : '—'}</td><td>{shiftSale.customer || 'Walk-in'}</td><td>{shiftSale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(shiftSale.total)}</td><td>{shiftSale.status}</td></tr>{/each}</tbody></table></div>
-              {:else}<p class="empty-state">No sales were linked to this shift.</p>{/if}
-            </section>
-          {/if}
-
           <div class="page-heading"><div><span class="eyebrow">BUSINESS PERFORMANCE</span><h1>Reports</h1><p>Understand revenue, profit and inventory health.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh reports</button></div>
           <section class="metric-grid report-metrics"><article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>Completed sales in date range</small></article><article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(summary.totals?.profit)}</strong><small>Revenue less recorded cost</small></article><article class="metric-card"><div class="metric-top"><span>Orders</span><span class="metric-icon blue">▤</span></div><strong>{summary.totals?.orders || 0}</strong><small>Completed transactions</small></article><article class="metric-card"><div class="metric-top"><span>Average order</span><span class="metric-icon orange">∅</span></div><strong>{money(summary.totals?.avg_order_value)}</strong><small>Average transaction value</small></article></section>
           <section class="content-grid"><article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Ranked by revenue</p></div></div>{#if topProducts.length}<div class="rank-list">{#each topProducts as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>{:else}<div class="empty-state small"><strong>No sales data yet</strong><p>Top products appear after sales are recorded.</p></div>{/if}</article><article class="panel"><div class="panel-heading"><div><h3>Low-stock report</h3><p>Replenishment suggestions</p></div></div>{#if lowStock.length}<div class="attention-list">{#each lowStock as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · Suggested +{item.suggested_reorder}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>{:else}<div class="healthy-state"><span>✓</span><strong>Stock is healthy</strong><p>No reorder alerts at this time.</p></div>{/if}</article></section>
