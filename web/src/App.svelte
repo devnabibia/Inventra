@@ -585,7 +585,7 @@
 
   function updateCartQuantity(productId, quantity) {
     const next = Number(quantity);
-    if (!Number.isInteger(next) || next < 1) { posCart = posCart.filter(line => line.product_id !== productId); return; }
+    if (!Number.isInteger(next) || next < 1) { posCart = posCart.filter(line => line.product_id !== productId); if (!posCart.length) cashReceived = ''; return; }
     const line = posCart.find(item => item.product_id === productId);
     if (next > availableFor(productId)) { error = `Only ${availableFor(productId)} units are available.`; return; }
     error = '';
@@ -691,7 +691,7 @@
         items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
         payments
       }) });
-      lastReceipt = { ...sale, receiptLines };
+      lastReceipt = { ...sale, receiptLines, cashReceived: tendered, changeDue: Math.max(0, tendered - posTotal) };
       posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = ''; posSearch = ''; posCategory = 'all';
       paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
@@ -985,12 +985,12 @@
               </div>
             </article>
             <article class="panel pos-checkout">
-              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => posCart = []} disabled={!posCart.length}>Clear cart</button></div>
+              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => { posCart = []; cashReceived = ''; }} disabled={!posCart.length}>Clear cart</button></div>
               <label class="pos-customer">Customer profile (optional)<select bind:value={posCustomerId}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
               {#if posCart.length}
                 <div class="cart-lines">
                   {#each posCart as line}
-                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => posCart = posCart.filter(item => item.product_id !== line.product_id)}>×</button></div>
+                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => { posCart = posCart.filter(item => item.product_id !== line.product_id); if (!posCart.length) cashReceived = ''; }}>×</button></div>
                   {/each}
                 </div>
               {:else}
@@ -1011,6 +1011,8 @@
               <div class="receipt-head"><div><span class="eyebrow">INVENTRA RECEIPT</span><h3>Sale #{lastReceipt.id}</h3><p>{dateLabel(lastReceipt.created_at)} · {lastReceipt.customer || 'Walk-in customer'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
               {#each lastReceipt.receiptLines as line}<div class="receipt-line"><span>{line.name} × {line.quantity}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
               <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
+              <div class="receipt-line"><span>Cash received</span><strong>{money(lastReceipt.cashReceived)}</strong></div>
+              <div class="receipt-line"><span>Change</span><strong>{money(lastReceipt.changeDue)}</strong></div>
               <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
             </section>
           {/if}
