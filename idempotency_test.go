@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"math"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -58,4 +59,21 @@ func TestSaleIdempotencyPreventsDuplicateOfflineRetries(t *testing.T) {
 	var remaining int64
 	if err:=db.QueryRow("SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?",tenantID,branch.ID,product.ID).Scan(&remaining); err!=nil { t.Fatal(err) }
 	if remaining!=3 { t.Fatalf("stock after retry=%d, want 3",remaining) }
+
+	// Duplicate lines are merged before checkout; their sum must not wrap
+	// around int64 and turn an impossible basket into a small quantity.
+	var salesBefore int
+	if err:=db.QueryRow("SELECT COUNT(*) FROM sales WHERE tenant_id=?",tenantID).Scan(&salesBefore); err!=nil { t.Fatal(err) }
+	overflowPayload:=map[string]any{
+		"branch_id":branch.ID,
+		"items":[]any{
+			map[string]any{"product_id":product.ID,"quantity":int64(math.MaxInt64)},
+			map[string]any{"product_id":product.ID,"quantity":int64(1)},
+		},
+	}
+	overflow:=call("POST","/sales",overflowPayload,"")
+	if overflow.Code!=http.StatusUnprocessableEntity { t.Fatalf("overflow checkout: %d %s",overflow.Code,overflow.Body.String()) }
+	var salesAfter int
+	if err:=db.QueryRow("SELECT COUNT(*) FROM sales WHERE tenant_id=?",tenantID).Scan(&salesAfter); err!=nil { t.Fatal(err) }
+	if salesAfter!=salesBefore { t.Fatalf("overflow checkout created a sale: before=%d after=%d",salesBefore,salesAfter) }
 }
