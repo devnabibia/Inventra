@@ -184,3 +184,64 @@ func TestConcurrentPOSCheckoutsCannotOversellStock(t *testing.T) {
 		t.Fatalf("expected one committed sale after concurrent checkout, got %d", len(sales))
 	}
 }
+
+
+func TestPOSShiftReportIncludesReconciliationAndIsTenantScoped(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "pos-report.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+
+	register := func(email, business string) string {
+		t.Helper()
+		rec := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+			"business_name": business, "full_name": "Report Cashier",
+			"email": email, "password": "a-long-test-password",
+		}, "")
+		if rec.Code != http.StatusCreated { t.Fatalf("register %s: %d %s", email, rec.Code, rec.Body.String()) }
+		var account struct { Token string `json:"token"` }
+		if err := json.Unmarshal(rec.Body.Bytes(), &account); err != nil { t.Fatal(err) }
+		return account.Token
+	}
+	ownerToken := register("report-owner@example.test", "Report Store")
+	request := func(token, method, path string, body any, want int, out any) {
+		t.Helper()
+		rec := authRequest(t, handler, method, path, body, token)
+		if rec.Code != want { t.Fatalf("%s %s: status=%d want=%d body=%s", method, path, rec.Code, want, rec.Body.String()) }
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil { t.Fatalf("decode %s: %v", path, err) }
+		}
+	}
+
+	var branch Branch
+	request(ownerToken, "POST", "/branches", map[string]any{"code":"REPORT-1","name":"Report Branch"}, http.StatusCreated, &branch)
+	var product Product
+	request(ownerToken, "POST", "/products", map[string]any{"sku":"REPORT-1","name":"Report Item","unit_price":25,"cost_price":10}, http.StatusCreated, &product)
+	request(ownerToken, "POST", "/stock/receive", map[string]any{"branch_id":branch.ID,"product_id":product.ID,"quantity":4}, http.StatusCreated, nil)
+	var shift CashierShift
+	request(ownerToken, "POST", "/pos/shifts", map[string]any{"branch_id":branch.ID,"opening_float":500}, http.StatusCreated, &shift)
+	request(ownerToken, "POST", "/sales", map[string]any{
+		"branch_id": branch.ID, "shift_id": shift.ID,
+		"items": []any{map[string]any{"product_id":product.ID,"quantity":2}},
+		"payments": []any{map[string]any{"method":"cash","amount":50}},
+	}, http.StatusCreated, nil)
+	var closed CashierShift
+	request(ownerToken, "POST", "/pos/shifts/"+itoa(shift.ID)+"/close", map[string]any{"closing_count":550}, http.StatusOK, &closed)
+
+	var report struct {
+		Shift CashierShift `json:"shift"`
+		Sales []Sale `json:"sales"`
+		TransactionCount int `json:"transaction_count"`
+	}
+	request(ownerToken, "GET", "/pos/shifts/"+itoa(shift.ID)+"/report", nil, http.StatusOK, &report)
+	if report.Shift.ID != shift.ID || report.Shift.Status != "closed" { t.Fatalf("report did not return the closed shift: %+v", report.Shift) }
+	if report.Shift.ExpectedCash != 550 || report.Shift.Difference == nil || *report.Shift.Difference != 0 {
+		t.Fatalf("report reconciliation totals are incorrect: %+v", report.Shift)
+	}
+	if report.TransactionCount != 1 || len(report.Sales) != 1 || report.Sales[0].Total != 50 {
+		t.Fatalf("report should contain the completed sale: %+v", report)
+	}
+
+	otherToken := register("other-report-owner@example.test", "Other Store")
+	request(otherToken, "GET", "/pos/shifts/"+itoa(shift.ID)+"/report", nil, http.StatusNotFound, nil)
+}
