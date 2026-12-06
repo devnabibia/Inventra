@@ -1,0 +1,97 @@
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func paymentTestDB(t *testing.T) (*sql.DB, int64) {
+	t.Helper()
+	db, err := openDB(filepath.Join(t.TempDir(), "payments.db"))
+	if err != nil { t.Fatal(err) }
+	var tenantID int64
+	if err := db.QueryRow(`SELECT id FROM tenants ORDER BY id LIMIT 1`).Scan(&tenantID); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	return db, tenantID
+}
+
+func TestMpesaCallbackConfirmsAndAcknowledgesDuplicate(t *testing.T) {
+	db, tenantID := paymentTestDB(t)
+	defer db.Close()
+	now := ts(time.Now())
+	_, err := db.Exec(`INSERT INTO payment_intents(id,tenant_id,provider,amount_cents,status,phone,provider_request_id,created_at,updated_at)
+		VALUES(?,?,'mpesa',12300,'pending','254712345678','ws_CO_TEST',?,?)`, "mpesa-intent-test", tenantID, now, now)
+	if err != nil { t.Fatal(err) }
+
+	t.Setenv("MPESA_CALLBACK_TOKEN", "test-callback-secret")
+	body := map[string]any{"Body": map[string]any{"stkCallback": map[string]any{
+		"CheckoutRequestID": "ws_CO_TEST", "ResultCode": 0, "ResultDesc": "Success",
+		"CallbackMetadata": map[string]any{"Item": []any{
+			map[string]any{"Name":"Amount","Value":123},
+			map[string]any{"Name":"MpesaReceiptNumber","Value":"QAB123XYZ"},
+		}},
+	}}}
+	raw, _ := json.Marshal(body)
+	s := newServer(db, "")
+	call := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments/mpesa/callback/test-callback-secret", bytes.NewReader(raw))
+		req.SetPathValue("token", "test-callback-secret")
+		rec := httptest.NewRecorder()
+		wrap(s.mpesaCallback).ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call(); rec.Code != http.StatusOK { t.Fatalf("first callback: %d %s", rec.Code, rec.Body.String()) }
+	if rec := call(); rec.Code != http.StatusOK { t.Fatalf("duplicate callback: %d %s", rec.Code, rec.Body.String()) }
+
+	var status, receipt string
+	if err := db.QueryRow(`SELECT status,provider_reference FROM payment_intents WHERE id=?`, "mpesa-intent-test").Scan(&status,&receipt); err != nil { t.Fatal(err) }
+	if status != "paid" || receipt != "QAB123XYZ" { t.Fatalf("unexpected payment result: status=%s receipt=%s", status, receipt) }
+}
+
+func TestStripeWebhookRequiresMatchingKESAmount(t *testing.T) {
+	db, tenantID := paymentTestDB(t)
+	defer db.Close()
+	now := ts(time.Now())
+	_, err := db.Exec(`INSERT INTO payment_intents(id,tenant_id,provider,amount_cents,status,provider_request_id,created_at,updated_at)
+		VALUES(?,?,'card',2500,'pending','cs_test_123',?,?)`, "stripe-intent-test", tenantID, now, now)
+	if err != nil { t.Fatal(err) }
+
+	t.Setenv("STRIPE_WEBHOOK_SECRET", "whsec_test_secret")
+	s := newServer(db, "")
+	send := func(amount int64, currency string) *httptest.ResponseRecorder {
+		event := map[string]any{"type":"checkout.session.completed","data":map[string]any{"object":map[string]any{
+			"id":"cs_test_123","client_reference_id":"stripe-intent-test","payment_status":"paid",
+			"amount_total":amount,"currency":currency,
+		}}}
+		raw, _ := json.Marshal(event)
+		stamp := strconv.FormatInt(time.Now().Unix(),10)
+		mac := hmac.New(sha256.New, []byte("whsec_test_secret"))
+		mac.Write([]byte(stamp+"."))
+		mac.Write(raw)
+		req := httptest.NewRequest(http.MethodPost, "/payments/stripe/webhook", bytes.NewReader(raw))
+		req.Header.Set("Stripe-Signature", fmt.Sprintf("t=%s,v1=%s", stamp, hex.EncodeToString(mac.Sum(nil))))
+		rec := httptest.NewRecorder()
+		wrap(s.stripeWebhook).ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := send(2499,"kes"); rec.Code != http.StatusConflict { t.Fatalf("mismatched amount: %d %s", rec.Code, rec.Body.String()) }
+	var status string
+	if err := db.QueryRow(`SELECT status FROM payment_intents WHERE id=?`, "stripe-intent-test").Scan(&status); err != nil { t.Fatal(err) }
+	if status != "pending" { t.Fatalf("mismatched webhook changed status to %s", status) }
+	if rec := send(2500,"kes"); rec.Code != http.StatusOK { t.Fatalf("valid webhook: %d %s", rec.Code, rec.Body.String()) }
+	if err := db.QueryRow(`SELECT status FROM payment_intents WHERE id=?`, "stripe-intent-test").Scan(&status); err != nil { t.Fatal(err) }
+	if status != "paid" { t.Fatalf("valid webhook left status %s", status) }
+}
