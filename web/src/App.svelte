@@ -677,14 +677,17 @@
     const amount = paymentLineAmount(line, index);
     if (!amount || !posCart.length) { error = 'Set a valid card amount and add items first.'; return; }
     const checkoutWindow = window.open('about:blank', '_blank');
+    if (!checkoutWindow) {
+      error = 'Allow pop-ups for TouchIn so the secure card checkout can open without losing your POS basket.';
+      return;
+    }
     busy = true; error = ''; notice = '';
     try {
       const result = await api('/payments/card/checkout', { method: 'POST', body: JSON.stringify({
         amount, description: 'TouchIn POS checkout'
       }) });
       updatePaymentLine(index, { amount: amount.toFixed(2), intentId: result.id, status: 'pending', reference: '' });
-      if (checkoutWindow) checkoutWindow.location.href = result.checkout_url;
-      else window.location.href = result.checkout_url;
+      checkoutWindow.location.href = result.checkout_url;
       notice = 'Secure card checkout opened. Complete payment, then check its status here.';
     } catch (err) { if (checkoutWindow) checkoutWindow.close(); error = err.message; }
     finally { busy = false; }
