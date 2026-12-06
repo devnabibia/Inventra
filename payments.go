@@ -171,7 +171,7 @@ func (s *Server) startCardCheckout(w http.ResponseWriter,r *http.Request) error 
 	desc:=in.Description;if desc==""{desc="Inventra checkout"}
 	form:=url.Values{"mode":{"payment"},"success_url":{success+"?payment_intent="+id},"cancel_url":{cancel},"client_reference_id":{id},"metadata[intent_id]":{id},"line_items[0][price_data][currency]":{"kes"},"line_items[0][price_data][unit_amount]":{strconv.FormatInt(toCents(in.Amount),10)},"line_items[0][price_data][product_data][name]":{desc},"line_items[0][quantity]":{"1"}}
 	req,_:=http.NewRequestWithContext(r.Context(),http.MethodPost,"https://api.stripe.com/v1/checkout/sessions",strings.NewReader(form.Encode()))
-	req.SetBasicAuth(secret,"");req.Header.Set("Content-Type","application/x-www-form-urlencoded")
+	req.SetBasicAuth(secret,"");req.Header.Set("Content-Type","application/x-www-form-urlencoded");req.Header.Set("Idempotency-Key","touchin-card-"+id)
 	resp,err:=(&http.Client{Timeout:20*time.Second}).Do(req);if err!=nil{return err};defer resp.Body.Close()
 	var result struct{ID string `json:"id"`;URL string `json:"url"`;Error struct{Message string `json:"message"`} `json:"error"`}
 	if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return errf(http.StatusBadGateway,"invalid card gateway response")}
