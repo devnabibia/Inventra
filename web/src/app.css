@@ -312,3 +312,11 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
 .pos-history-panel table{min-width:760px}
 @media(max-width:850px){.pos-day-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.pos-day-summary{gap:8px}.pos-day-summary article{padding:12px}.pos-day-summary article strong{font-size:16px}}
+
+
+.shift-report-panel{margin:0 0 16px;padding:17px}
+.shift-report-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 16px}
+.shift-report-summary .metric-card{min-height:0;padding:13px}
+.shift-report-summary .metric-card>span{display:block;color:#7c899b;font-size:10px;font-weight:600}
+.shift-report-summary .metric-card>strong{display:block;margin-top:7px;font:800 18px Manrope,sans-serif;color:#1c2a3d;letter-spacing:-.4px}
+@media(max-width:760px){.shift-report-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.shift-banner{align-items:stretch;flex-direction:column}.shift-close{align-items:stretch;flex-wrap:wrap}.shift-close label{flex:1}}
