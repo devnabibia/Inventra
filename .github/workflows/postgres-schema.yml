@@ -58,7 +58,7 @@ jobs:
             migrations/012_expenses.sql \
             migrations/013_sales_returns.sql \
             migrations/014_sale_idempotency.sql \
-            migrations/015_payment_intents.sql
+            migrations/015_payment_intents.sql \\
             migrations/016_pos_idempotency_request_hash.sql
           do
             echo "Applying $migration"
