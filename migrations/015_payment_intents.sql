@@ -18,3 +18,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_provider_request
 CREATE INDEX IF NOT EXISTS idx_payment_intents_tenant_created
   ON payment_intents(tenant_id,created_at);
 ALTER TABLE payment_intents ENABLE ROW LEVEL SECURITY;
+
+-- Prevent a provider receipt from being attached to multiple payment attempts.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_provider_reference
+  ON payment_intents(provider, provider_reference) WHERE provider_reference IS NOT NULL;
