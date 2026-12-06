@@ -35,7 +35,6 @@
   let sales = [];
   let posHistorySearch = '';
   $: posHistorySales = sales.filter(sale => [sale.id, sale.customer, sale.status].some(value => String(value ?? '').toLowerCase().includes(posHistorySearch.trim().toLowerCase())));
-  $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
   let saleReturns = [];
   let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
   $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
@@ -64,6 +63,7 @@
   let posShift = null;
   let shiftFloat = '0';
   let shiftClosing = '';
+  $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
   let lastReceipt = null;
   let pendingOfflineSales = [];
   let syncingOffline = false;
