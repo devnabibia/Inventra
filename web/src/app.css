@@ -399,3 +399,15 @@ input:focus, select:focus, textarea:focus {
   .page-content { padding-top: 22px; }
   .metric-card { min-height: 108px; }
 }
+
+
+/* Clear, compact navigation */
+.sidebar nav{gap:4px}
+.nav-link{min-width:0;gap:11px;padding:0 11px;font-size:12px;letter-spacing:.005em}
+.nav-link:focus-visible{outline:2px solid #8aa5ff;outline-offset:2px}
+.nav-icon{flex:0 0 30px;width:30px;height:30px;display:grid;place-items:center;border-radius:8px;background:#f5f7fb;color:#71809a;font-size:15px;line-height:1}
+.nav-link:hover .nav-icon{background:#edf1f8;color:#40516d}
+.nav-link.active .nav-icon{background:#dfe8ff;color:#315efb}
+.nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-count{flex:0 0 auto}
+@media(max-width:760px){.nav-link{gap:9px}.nav-icon{flex-basis:28px;width:28px;height:28px}}
