@@ -104,7 +104,21 @@ func (s *Server) mpesaCallback(w http.ResponseWriter,r *http.Request) error {
 	status:="failed";if cb.ResultCode==0{status="paid"}
 	res,err:=s.db.Exec(`UPDATE payment_intents SET status=?,provider_reference=?,updated_at=?
 		WHERE provider='mpesa' AND provider_request_id=? AND status='pending' AND (?='failed' OR amount_cents=?)`,status,nz(receipt),ts(time.Now()),cb.CheckoutRequestID,status,paidAmount)
-	if err!=nil{return err};n,_:=res.RowsAffected();if n==0{return errf(http.StatusNotFound,"payment request not found or callback did not match amount")}
+	if err!=nil{return err}
+	n,_:=res.RowsAffected()
+	if n==0 {
+		// Safaricom may retry a callback after a timeout. A matching terminal
+		// result is safe to acknowledge; a conflicting replay is not.
+		var currentStatus,currentReference string
+		var currentAmount int64
+		lookupErr:=s.db.QueryRow(`SELECT status,provider_reference,amount_cents FROM payment_intents
+			WHERE provider='mpesa' AND provider_request_id=?`,cb.CheckoutRequestID).Scan(&currentStatus,&currentReference,&currentAmount)
+		sameResult:=lookupErr==nil && currentStatus==status
+		if status=="paid" {
+			sameResult=sameResult && currentAmount==paidAmount && currentReference==nz(receipt)
+		}
+		if !sameResult { return errf(http.StatusNotFound,"payment request not found or callback did not match amount") }
+	}
 	return writeJSON(w,http.StatusOK,map[string]string{"ResultCode":"0","ResultDesc":"Accepted"})
 }
 
