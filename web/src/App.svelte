@@ -631,35 +631,55 @@
     posPayments = [...posPayments, { method: 'cash', amount: '', reference: '' }];
   }
 
+  function updatePaymentLine(index, changes) {
+    posPayments = posPayments.map((line, i) => i === index
+      ? { ...line, ...changes }
+      : line);
+  }
+
   function removePaymentLine(index) {
     if (posPayments.length === 1) return;
     posPayments = posPayments.filter((_, i) => i !== index);
   }
 
-  async function startMpesaPayment() {
-    if (!posTotal || !mpesaPhone.trim()) { error = 'Enter a Kenyan mobile number and add items first.'; return; }
+  function paymentLineAmount(line, index) {
+    const amount = line.amount === '' && posPayments.length === 1 ? posTotal : Number(line.amount);
+    return Number.isFinite(amount) ? Number(amount.toFixed(2)) : 0;
+  }
+
+  async function startMpesaPayment(index) {
+    const line = posPayments[index];
+    const amount = paymentLineAmount(line, index);
+    if (!amount || !mpesaPhone.trim() || !posCart.length) {
+      error = 'Enter a Kenyan mobile number, set the M-Pesa amount and add items first.';
+      return;
+    }
+    if (amount % 1 !== 0) {
+      error = 'M-Pesa STK Push accepts whole KES amounts only.';
+      return;
+    }
     busy = true; error = ''; notice = '';
     try {
       const result = await api('/payments/mpesa/stkpush', { method: 'POST', body: JSON.stringify({
-        amount: Number(posTotal.toFixed(2)), phone: mpesaPhone.trim(), reference: 'INVENTRA POS', description: 'Inventra POS checkout'
+        amount, phone: mpesaPhone.trim(), reference: 'TOUCHIN POS', description: 'TouchIn POS checkout'
       }) });
-      paymentIntentId = result.id;
-      providerPaymentStatus = result.status;
-      posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: '' }];
-      notice = 'STK Push sent. Complete the prompt on the customer phone, then check payment status.';
+      updatePaymentLine(index, { amount: amount.toFixed(2), intentId: result.id, status: 'pending', reference: '' });
+      notice = 'STK Push sent. Ask the customer to approve the prompt, then check its status.';
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
 
-  async function startCardPayment() {
-    if (!posTotal) { error = 'Add items to the cart first.'; return; }
+  async function startCardPayment(index) {
+    const line = posPayments[index];
+    const amount = paymentLineAmount(line, index);
+    if (!amount || !posCart.length) { error = 'Set a valid card amount and add items first.'; return; }
     const checkoutWindow = window.open('about:blank', '_blank');
     busy = true; error = ''; notice = '';
     try {
       const result = await api('/payments/card/checkout', { method: 'POST', body: JSON.stringify({
-        amount: Number(posTotal.toFixed(2)), description: 'Inventra POS checkout'
+        amount, description: 'TouchIn POS checkout'
       }) });
-      cardIntentId = result.id; cardPaymentStatus = result.status;
+      updatePaymentLine(index, { amount: amount.toFixed(2), intentId: result.id, status: 'pending', reference: '' });
       if (checkoutWindow) checkoutWindow.location.href = result.checkout_url;
       else window.location.href = result.checkout_url;
       notice = 'Secure card checkout opened. Complete payment, then check its status here.';
@@ -667,33 +687,20 @@
     finally { busy = false; }
   }
 
-  async function checkCardPayment() {
-    if (!cardIntentId) return;
+  async function checkProviderPayment(index) {
+    const line = posPayments[index];
+    if (!line?.intentId) return;
     busy = true; error = '';
     try {
-      const result = await api(`/payments/${cardIntentId}`);
-      cardPaymentStatus = result.status;
+      const result = await api(`/payments/${line.intentId}`);
       if (result.status === 'paid') {
-        posPayments = [{ method: 'card', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${cardIntentId}` }];
-        notice = 'Card payment confirmed by Stripe. Complete checkout to record the sale.';
-      } else if (result.status === 'failed') { error = 'Card payment was not completed.'; }
-      else { notice = 'Card payment is still pending confirmation.'; }
-    } catch (err) { error = err.message; }
-    finally { busy = false; }
-  }
-
-  async function checkMpesaPayment() {
-    if (!paymentIntentId) return;
-    busy = true; error = '';
-    try {
-      const result = await api(`/payments/${paymentIntentId}`);
-      providerPaymentStatus = result.status;
-      if (result.status === 'paid') {
-        posPayments = [{ method: 'mpesa', amount: Number(posTotal.toFixed(2)).toFixed(2), reference: `INVENTRA-PAY:${paymentIntentId}` }];
-        notice = 'M-Pesa payment confirmed by Safaricom. Complete checkout to record the sale.';
-      } else if (result.status === 'failed') {
-        error = 'M-Pesa payment was not completed. You can retry the STK prompt.';
-      } else { notice = 'Payment is still pending. Approve the STK prompt and check again.'; }
+        updatePaymentLine(index, { status: 'paid', reference: `INVENTRA-PAY:${line.intentId}` });
+        notice = `${line.method === 'mpesa' ? 'M-Pesa' : 'Card'} payment confirmed by the provider. Complete checkout to record the sale.`;
+      } else {
+        updatePaymentLine(index, { status: result.status });
+        if (result.status === 'failed') error = 'Payment was not completed. You can retry this payment.';
+        else notice = 'Payment is still pending provider confirmation.';
+      }
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
