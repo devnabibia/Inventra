@@ -33,6 +33,12 @@
   let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
   let stock = [];
   let sales = [];
+  let posHistorySearch = '';
+  $: posHistorySales = sales.filter(sale => [sale.id, sale.customer, sale.status].some(value => String(value ?? '').toLowerCase().includes(posHistorySearch.trim().toLowerCase())));
+  let receiptLoadingId = null;
+  $: posTodaySales = sales.filter(sale => { if (sale.status !== 'completed') return false; const date = new Date(sale.created_at); const now = new Date(); return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate(); });
+  $: posTodayRevenue = posTodaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+  $: posTodayCash = posTodaySales.reduce((sum, sale) => sum + (sale.payments || []).filter(payment => payment.method === 'cash').reduce((subtotal, payment) => subtotal + Number(payment.amount || 0), 0), 0);
   let saleReturns = [];
   let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
   $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
@@ -53,11 +59,18 @@
   let posCustomer = '';
   let posCustomerId = '';
   let posBarcode = '';
+  let posSearch = '';
+  let posCategory = 'all';
+  let cashReceived = '';
   let posCart = [];
   let posPayments = [{ method: 'cash', amount: '', reference: '' }];
   let posShift = null;
+  let shiftReport = null;
+  let lastClosedShift = null;
+  let lastClosedShiftReport = null;
   let shiftFloat = '0';
   let shiftClosing = '';
+  $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
   let lastReceipt = null;
   let pendingOfflineSales = [];
   let syncingOffline = false;
@@ -67,6 +80,15 @@
   let cardIntentId = '';
   let cardPaymentStatus = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
+  $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
+  $: cashSuggestions = [...new Set([Number(posTotal.toFixed(2)), ...[50, 100, 200, 500, 1000, 2000, 5000].filter(amount => amount >= posTotal)])].slice(0, 5);
+  $: posCategories = [...new Set(products.map(product => String(product.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  $: filteredPosProducts = products.filter(product => {
+    const query = posSearch.trim().toLowerCase();
+    const matchesQuery = !query || [product.name, product.sku, product.category].some(value => String(value || '').toLowerCase().includes(query));
+    const matchesCategory = posCategory === 'all' || String(product.category || '') === posCategory;
+    return matchesQuery && matchesCategory;
+  });
 
   const nav = [
     { id: 'overview', label: 'Overview', icon: '◫' },
@@ -186,7 +208,7 @@
     try {
       const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows, customerRows] = await Promise.all([
         api('/branches'), api('/products?limit=500'), api('/stock?limit=500'),
-        api('/sales?limit=10'), api('/reports/sales-summary?group_by=day'),
+        api('/sales?limit=100'), api('/reports/sales-summary?group_by=day'),
         api('/reports/low-stock'), api('/reports/top-products?by=revenue&limit=5'),
         api('/customers?limit=100')
       ]);
@@ -531,11 +553,13 @@
     try {
       const result = await api('/pos/shifts/current');
       posShift = result?.shift || null;
+      shiftReport = posShift ? await api(`/pos/shifts/${posShift.id}/report`) : null;
       const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
       await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, posShift });
     } catch (err) {
       const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
       posShift = cachedSnapshot?.posShift || null;
+      shiftReport = null;
     }
   }
 
@@ -543,7 +567,7 @@
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
       const result = await api('/pos/shifts', { method: 'POST', body: JSON.stringify({ branch_id: Number(posBranchId), opening_float: Number(shiftFloat || 0) }) });
-      posShift = result; notice = 'Cashier shift opened. You can now start checking out customers.';
+      posShift = result; lastClosedShift = null; lastClosedShiftReport = null; await loadCurrentShift(); notice = 'Cashier shift opened. You can now start checking out customers.';
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -552,7 +576,7 @@
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
       const result = await api(`/pos/shifts/${posShift.id}/close`, { method: 'POST', body: JSON.stringify({ closing_count: Number(shiftClosing) }) });
-      posShift = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`;
+      lastClosedShift = result; lastClosedShiftReport = await api(`/pos/shifts/${result.id}/report`); posShift = null; shiftReport = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`; await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -574,7 +598,7 @@
 
   function updateCartQuantity(productId, quantity) {
     const next = Number(quantity);
-    if (!Number.isInteger(next) || next < 1) { posCart = posCart.filter(line => line.product_id !== productId); return; }
+    if (!Number.isInteger(next) || next < 1) { posCart = posCart.filter(line => line.product_id !== productId); if (!posCart.length) cashReceived = ''; return; }
     const line = posCart.find(item => item.product_id === productId);
     if (next > availableFor(productId)) { error = `Only ${availableFor(productId)} units are available.`; return; }
     error = '';
@@ -584,13 +608,13 @@
   function addBarcodeProduct(event) {
     event.preventDefault();
     const value = posBarcode.trim().toLowerCase();
-    const product = products.find(item => String(item.sku).toLowerCase() === value);
+    const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
     if (!product) { error = 'No product matches that barcode or SKU.'; return; }
     addToCart(product); posBarcode = '';
   }
 
   function addPaymentLine() {
-    posPayments = [...posPayments, { method: 'mpesa', amount: '', reference: '' }];
+    posPayments = [...posPayments, { method: 'cash', amount: '', reference: '' }];
   }
 
   function removePaymentLine(index) {
@@ -664,8 +688,9 @@
     event.preventDefault();
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
     if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
-    const payments = posPayments.map(line => ({ method: line.method, amount: Number(line.amount), reference: line.reference?.trim() || null }));
-    if (payments.length === 1 && (!payments[0].amount || payments[0].amount <= 0)) payments[0].amount = Number(posTotal.toFixed(2));
+    const tendered = Number(cashReceived);
+    if (!Number.isFinite(tendered) || tendered + 0.0001 < posTotal) { error = 'Cash received must be at least the order total.'; return; }
+    const payments = [{ method: 'cash', amount: Number(posTotal.toFixed(2)), reference: null }];
     if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
       error = 'Payment amounts must add up to the order total.'; return;
     }
@@ -679,8 +704,8 @@
         items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
         payments
       }) });
-      lastReceipt = { ...sale, receiptLines };
-      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }];
+      lastReceipt = { ...sale, receiptLines, cashReceived: tendered, changeDue: Math.max(0, tendered - posTotal) };
+      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = ''; posSearch = ''; posCategory = 'all';
       paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
@@ -698,13 +723,29 @@
         try {
           await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
           await refreshOfflineQueue();
-          posCart = []; posCustomer = ''; posCustomerId = '';
+          posCart = []; posCustomer = ''; posCustomerId = ''; cashReceived = '';
           notice = 'Connection lost. Sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
           error = '';
         } catch (queueError) { error = `Could not save offline sale: ${queueError.message}`; }
       } else { error = err.message; }
     }
     finally { busy = false; }
+  }
+
+  async function loadReceipt(sale) {
+    receiptLoadingId = sale.id; error = '';
+    try {
+      const detail = await api('/sales/' + sale.id);
+      const receiptLines = (detail.items || []).map(item => {
+        const product = products.find(row => Number(row.id) === Number(item.product_id));
+        return { product_id: item.product_id, name: product?.name || ('Product #' + item.product_id), sku: product?.sku || '', quantity: item.quantity, unit_price: item.unit_price };
+      });
+      const cashTender = (detail.payments || []).filter(payment => payment.method === 'cash').reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+      lastReceipt = { ...detail, receiptLines, cashReceived: cashTender, changeDue: null, historical: true };
+      notice = 'Receipt #' + detail.id + ' loaded. You can print another copy.';
+      window.setTimeout(() => document.getElementById('pos-receipt')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    } catch (err) { error = 'Could not retrieve receipt #' + sale.id + ': ' + err.message; }
+    finally { receiptLoadingId = null; }
   }
 
   function printReceipt() { window.print(); }
@@ -832,7 +873,7 @@
           <section class="content-grid">
             <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest completed transactions</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
               {#if sales.length}
-                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each sales.slice(0,6) as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td></tr>{/each}</tbody></table></div>
+                <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th class="right">Total</th><th>Status</th><th>Receipt</th></tr></thead><tbody>{#each sales.slice(0,6) as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td><button class="text-button" onclick={() => loadReceipt(sale)} disabled={receiptLoadingId === sale.id || sale.status !== 'completed'}>{receiptLoadingId === sale.id ? 'Loading…' : 'Reprint'}</button></td></tr>{/each}</tbody></table></div>
               {:else}<div class="empty-state"><span>↗</span><strong>No sales recorded yet</strong><p>Your completed sales will appear here.</p><button class="btn secondary" onclick={() => view = 'sales'}>Record a sale</button></div>{/if}
             </article>
             <article class="panel alert-panel"><div class="panel-heading"><div><h3>Stock attention</h3><p>Products at or below reorder level</p></div><span class="count-badge">{lowStock.length}</span></div>
@@ -948,7 +989,35 @@
               </form>
             </section>
           {:else}
-            <section class="shift-banner"><div><span class="live-dot"></span><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Expected cash {money(posShift.expected_cash)} · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div><form class="shift-close" onsubmit={endCashierShift}><label>Closing cash count<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><button class="btn secondary" disabled={busy}>Close shift</button></form></section>
+            <section class="shift-banner"><div class="shift-summary"><span class="live-dot"></span><div><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {posShift.opened_at ? new Date(posShift.opened_at).toLocaleString('en-KE') : 'today'}</span><span>Opening float {money(posShift.opening_float)} · Cash sales {money(Number(posShift.expected_cash || 0) - Number(posShift.opening_float || 0))}</span><span>Expected drawer cash <b>{money(posShift.expected_cash)}</b> · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div></div><form class="shift-close" onsubmit={endCashierShift}><label>Counted cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><div class="shift-variance" class:short={shiftCashVariance !== null && shiftCashVariance < -0.009} class:over={shiftCashVariance !== null && shiftCashVariance > 0.009}>{shiftCashVariance === null ? 'Enter drawer count to reconcile' : shiftCashVariance > 0.009 ? `Over by ${money(shiftCashVariance)}` : shiftCashVariance < -0.009 ? `Short by ${money(Math.abs(shiftCashVariance))}` : 'Drawer balances'}</div><button class="btn secondary" disabled={busy || shiftClosing === ''}>Close shift</button></form></section>
+            <section class="panel shift-report-panel">
+              <div class="panel-heading"><div><h3>Shift transaction report</h3><p>Sales linked to this cashier shift only · {shiftReport?.transaction_count || 0} transactions</p></div><span class="count-badge">{posShift.status}</span></div>
+              <div class="shift-report-summary">
+                <div class="summary-card"><span>Cash sales</span><strong>{money(posShift.cash_sales)}</strong></div>
+                <div class="summary-card"><span>M-Pesa</span><strong>{money(posShift.mpesa_sales)}</strong></div>
+                <div class="summary-card"><span>Card</span><strong>{money(posShift.card_sales)}</strong></div>
+                <div class="summary-card"><span>Expected drawer</span><strong>{money(posShift.expected_cash)}</strong></div>
+              </div>
+              {#if shiftReport?.sales?.length}
+                <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Time</th><th>Customer</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each shiftReport.sales as shiftSale}<tr><td class="strong">#{shiftSale.id}</td><td>{shiftSale.created_at ? new Date(shiftSale.created_at).toLocaleString('en-KE') : '—'}</td><td>{shiftSale.customer || 'Walk-in'}</td><td>{shiftSale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(shiftSale.total)}</td><td>{shiftSale.status}</td></tr>{/each}</tbody></table></div>
+              {:else}
+                <p class="empty-state">No completed sales have been recorded against this shift yet.</p>
+              {/if}
+            </section>
+          {/if}
+          {#if !posShift && lastClosedShift}
+            <section class="panel shift-report-panel">
+              <div class="panel-heading"><div><h3>Last closed shift report</h3><p>Shift #{lastClosedShift.id} · {lastClosedShiftReport?.transaction_count || 0} linked transactions · Closed {lastClosedShift.closed_at ? new Date(lastClosedShift.closed_at).toLocaleString('en-KE') : 'just now'}</p></div><span class="count-badge">Closed</span></div>
+              <div class="shift-report-summary">
+                <div class="metric-card"><span>Cash sales</span><strong>{money(lastClosedShift.cash_sales)}</strong></div>
+                <div class="metric-card"><span>M-Pesa</span><strong>{money(lastClosedShift.mpesa_sales)}</strong></div>
+                <div class="metric-card"><span>Card</span><strong>{money(lastClosedShift.card_sales)}</strong></div>
+                <div class="metric-card"><span>Cash variance</span><strong>{money(lastClosedShift.cash_difference || 0)}</strong></div>
+              </div>
+              {#if lastClosedShiftReport?.sales?.length}
+                <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Time</th><th>Customer</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each lastClosedShiftReport.sales as shiftSale}<tr><td class="strong">#{shiftSale.id}</td><td>{shiftSale.created_at ? new Date(shiftSale.created_at).toLocaleString('en-KE') : '—'}</td><td>{shiftSale.customer || 'Walk-in'}</td><td>{shiftSale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(shiftSale.total)}</td><td>{shiftSale.status}</td></tr>{/each}</tbody></table></div>
+              {:else}<p class="empty-state">No sales were linked to this shift.</p>{/if}
+            </section>
           {/if}
           {#if pendingOfflineSales.length || syncingOffline}
             <div class="alert warning">
@@ -961,21 +1030,24 @@
               <div class="panel-heading"><div><h3>Product catalogue</h3><p>Tap an item to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
               <label class="pos-branch">Selling branch<select bind:value={posBranchId} disabled={!!posShift}>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
               <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
+              <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
+              <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
               <div class="pos-products">
-                {#each products as product}
+                {#each filteredPosProducts as product}
                   <button class="pos-product" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>
                     <span class="pos-product-icon">{product.name.slice(0,1).toUpperCase()}</span><strong>{product.name}</strong><small>{product.sku}</small><b>{money(product.unit_price)}</b><em>{availableFor(product.id)} available</em>
                   </button>
                 {/each}
+                {#if !filteredPosProducts.length}<div class="empty-state small"><strong>No matching products</strong><p>Try another product name, SKU or category.</p></div>{/if}
               </div>
             </article>
             <article class="panel pos-checkout">
-              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => posCart = []} disabled={!posCart.length}>Clear cart</button></div>
+              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => { posCart = []; cashReceived = ''; }} disabled={!posCart.length}>Clear cart</button></div>
               <label class="pos-customer">Customer profile (optional)<select bind:value={posCustomerId}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
               {#if posCart.length}
                 <div class="cart-lines">
                   {#each posCart as line}
-                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => posCart = posCart.filter(item => item.product_id !== line.product_id)}>×</button></div>
+                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><div class="quantity-control"><button type="button" aria-label={`Decrease ${line.name} quantity`} onclick={() => updateCartQuantity(line.product_id, line.quantity - 1)} disabled={busy}>−</button><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><button type="button" aria-label={`Increase ${line.name} quantity`} onclick={() => updateCartQuantity(line.product_id, line.quantity + 1)} disabled={busy || line.quantity >= availableFor(line.product_id)}>＋</button></div><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => { posCart = posCart.filter(item => item.product_id !== line.product_id); if (!posCart.length) cashReceived = ''; }}>×</button></div>
                   {/each}
                 </div>
               {:else}
@@ -983,34 +1055,40 @@
               {/if}
               <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
               <form class="payment-form" onsubmit={checkoutPOS}>
-                <div class="payment-heading"><strong>Payment</strong><button type="button" class="text-button" onclick={addPaymentLine} disabled={!posShift}>＋ Split payment</button></div>
-                <div class="provider-payment">
-                  <label>M-Pesa phone number<input bind:value={mpesaPhone} inputmode="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" /></label>
-                  <div class="provider-actions">
-                    <button type="button" class="btn secondary" onclick={startMpesaPayment} disabled={busy || !posShift || !posCart.length}>Send M-Pesa STK Push</button>
-                    {#if paymentIntentId}<button type="button" class="btn secondary" onclick={checkMpesaPayment} disabled={busy}>Check M-Pesa</button><span class="status-pill">{providerPaymentStatus}</span>{/if}
-                    <button type="button" class="btn secondary" onclick={startCardPayment} disabled={busy || !posShift || !posCart.length}>Pay by card</button>
-                    {#if cardIntentId}<button type="button" class="btn secondary" onclick={checkCardPayment} disabled={busy}>Check card</button><span class="status-pill">{cardPaymentStatus}</span>{/if}
-                  </div>
-                  <p class="payment-hint">M-Pesa checkout is confirmed by the Daraja callback before the sale can use the payment intent.</p>
-                </div>
-                {#each posPayments as payment, i}
-                  <div class="payment-row"><select aria-label="Payment method" bind:value={payment.method}><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="card">Card</option></select><input aria-label="Payment amount" type="number" min="0.01" step="0.01" bind:value={payment.amount} placeholder={posPayments.length === 1 ? posTotal.toFixed(2) : 'Amount'} /><input aria-label="Payment reference" bind:value={payment.reference} placeholder="Reference (optional)" /><button type="button" class="text-button danger-text" onclick={() => removePaymentLine(i)} disabled={posPayments.length === 1}>×</button></div>
-                {/each}
-                <p class="payment-hint">Payment amounts must equal {money(posTotal)}.</p>
-                <p class="payment-hint">Cash remains available. Card gateway checkout is enabled through the payment API once Stripe credentials and webhook are configured.</p>
-                <button class="btn primary full" disabled={busy || !posShift || !posCart.length}>Complete sale · {money(posTotal)} <span>→</span></button>
+                <div class="payment-heading"><strong>Cash payment</strong><span class="status-pill">Cash only</span></div>
+                <label class="cash-tender">Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
+                <div class="cash-shortcuts"><span>Quick tender</span>{#each cashSuggestions as amount}<button type="button" onclick={() => cashReceived = amount.toFixed(2)}>{amount === posTotal ? 'Exact' : money(amount)}</button>{/each}</div>
+                <div class="cash-change"><span>Change due</span><strong>{money(cashChange)}</strong></div>
+                <p class="payment-hint">The sale records the exact amount due. Change is calculated for the cashier and is not counted as extra revenue.</p>
+                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || !cashReceived || Number(cashReceived) + 0.0001 < posTotal}>Complete cash sale · {money(posTotal)} <span>→</span></button>
               </form>
             </article>
           </section>
           {#if lastReceipt}
             <section class="panel receipt-panel" id="pos-receipt">
-              <div class="receipt-head"><div><span class="eyebrow">INVENTRA RECEIPT</span><h3>Sale #{lastReceipt.id}</h3><p>{dateLabel(lastReceipt.created_at)} · {lastReceipt.customer || 'Walk-in customer'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
-              {#each lastReceipt.receiptLines as line}<div class="receipt-line"><span>{line.name} × {line.quantity}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
+              <div class="receipt-brand"><strong>{user?.business_name || 'INVENTRA'}</strong><span>SALES RECEIPT</span></div>
+              <div class="receipt-head"><div><span class="eyebrow">RECEIPT #{lastReceipt.id}</span><h3>Sale #{lastReceipt.id}</h3><p>{lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now'}</p><p>{branches.find(branch => Number(branch.id) === Number(lastReceipt.branch_id || posBranchId))?.name || 'Business branch'} · {lastReceipt.customer || 'Walk-in customer'}</p><p>Served by {user?.full_name || user?.email || 'Cashier'}</p></div><button class="btn secondary" onclick={printReceipt}>Print receipt</button></div>
+              <div class="receipt-columns"><span>Item</span><span>Qty</span><span>Unit</span><span>Total</span></div>
+              {#each lastReceipt.receiptLines as line}<div class="receipt-item"><span>{line.name}<small>{line.sku || ''}</small></span><span>{line.quantity}</span><span>{money(line.unit_price)}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
               <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
-              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ')}</p>
+              {#if lastReceipt.historical}<div class="receipt-line"><span>Cash payment recorded</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>Not recorded</strong></div>{:else}<div class="receipt-line"><span>Cash received</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>{money(lastReceipt.changeDue)}</strong></div>{/if}
+              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ') || 'CASH'}</p>
+              <div class="receipt-foot">Thank you for shopping with us. Please keep this receipt for your records.</div>
             </section>
           {/if}
+          <section class="pos-day-summary">
+            <article><span>Completed sales today</span><strong>{posTodaySales.length}</strong><small>From latest loaded transactions</small></article>
+            <article><span>Today's revenue</span><strong>{money(posTodayRevenue)}</strong><small>Completed sales only</small></article>
+            <article><span>Cash collected today</span><strong>{money(posTodayCash)}</strong><small>Cash tender recorded on sales</small></article>
+            <article><span>Average sale</span><strong>{money(posTodaySales.length ? posTodayRevenue / posTodaySales.length : 0)}</strong><small>Today's completed transactions</small></article>
+          </section>
+          <section class="panel pos-history-panel">
+            <div class="panel-heading"><div><h3>POS transaction history</h3><p>Latest recorded transactions across this workspace</p></div><span class="count-badge">{sales.length} loaded</span></div>
+            <input class="history-search" bind:value={posHistorySearch} placeholder="Search receipt number, customer or status…" aria-label="Search cashier sales history" />
+            {#if posHistorySales.length}
+              <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Customer</th><th>Date</th><th>Payment</th><th class="right">Total</th><th>Status</th><th>Action</th></tr></thead><tbody>{#each posHistorySales as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{sale.created_at ? new Date(sale.created_at).toLocaleString('en-KE') : '—'}</td><td>{sale.payment_method || sale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td><button class="text-button" onclick={() => loadReceipt(sale)} disabled={receiptLoadingId === sale.id || sale.status !== 'completed'}>{receiptLoadingId === sale.id ? 'Loading…' : 'Reprint'}</button></td></tr>{/each}</tbody></table></div>
+            {:else}<div class="empty-state small"><strong>No matching sales</strong><p>Try another receipt number or customer name.</p></div>{/if}
+          </section>
         {:else if view === 'finance'}
           <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
           <section class="metric-grid report-metrics">

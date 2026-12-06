@@ -99,6 +99,29 @@ func (s *Server) currentCashierShift(w http.ResponseWriter, r *http.Request) err
 	return writeJSON(w, http.StatusOK, map[string]any{"shift": shift})
 }
 
+
+func (s *Server) cashierShiftReport(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil { return err }
+	tenantID, userID := tenantIDFromRequest(r), cashierUserID(r)
+	var shift *CashierShift
+	if roleFromRequest(r) == "owner" || roleFromRequest(r) == "manager" {
+		shift, err = scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE id = ? AND tenant_id = ?`, id, tenantID))
+	} else {
+		shift, err = scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE id = ? AND tenant_id = ? AND user_id = ?`, id, tenantID, userID))
+	}
+	if errors.Is(err, sql.ErrNoRows) { return errf(http.StatusNotFound, "cashier shift not found") }
+	if err != nil { return err }
+	if err := addShiftTotals(s.db, tenantID, shift); err != nil { return err }
+	sales, err := queryAll(s.db, func(rows *sql.Rows) (*Sale, error) { return scanSale(rows) },
+		`SELECT `+saleCols+` FROM sales s WHERE s.tenant_id = ? AND EXISTS (SELECT 1 FROM sale_payments p WHERE p.tenant_id = s.tenant_id AND p.sale_id = s.id AND p.cashier_shift_id = ?) ORDER BY s.id DESC`,
+		tenantID, id)
+	if err != nil { return err }
+	if err := loadItems(s.db, tenantID, sales); err != nil { return err }
+	if err := loadPayments(s.db, tenantID, sales); err != nil { return err }
+	return writeJSON(w, http.StatusOK, map[string]any{"shift": shift, "sales": sales, "transaction_count": len(sales)})
+}
+
 func (s *Server) closeCashierShift(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil { return err }
