@@ -709,12 +709,30 @@
     event.preventDefault();
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
     if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
-    const tendered = Number(cashReceived);
-    if (!Number.isFinite(tendered) || tendered + 0.0001 < posTotal) { error = 'Cash received must be at least the order total.'; return; }
-    const payments = [{ method: 'cash', amount: Number(posTotal.toFixed(2)), reference: null }];
-    if (payments.some(line => !line.amount || line.amount <= 0) || Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
-      error = 'Payment amounts must add up to the order total.'; return;
+
+    const payments = posPayments.map((line, index) => ({
+      method: line.method,
+      amount: paymentLineAmount(line, index),
+      reference: line.reference || null
+    }));
+    const cashDue = payments.filter(line => line.method === 'cash').reduce((sum, line) => sum + line.amount, 0);
+    const tendered = cashDue > 0 ? Number(cashReceived) : 0;
+    if (cashDue > 0 && (!Number.isFinite(tendered) || tendered + 0.0001 < cashDue)) {
+      error = 'Cash received must cover the cash portion of this sale.';
+      return;
     }
+    if (payments.some(line => !line.amount || line.amount <= 0) ||
+        Math.abs(payments.reduce((sum, line) => sum + line.amount, 0) - posTotal) > 0.009) {
+      error = 'Payment amounts must add up exactly to the order total.';
+      return;
+    }
+    const unpaidProvider = posPayments.find(line =>
+      line.method !== 'cash' && (!line.intentId || line.status !== 'paid' || !String(line.reference || '').startsWith('INVENTRA-PAY:')));
+    if (unpaidProvider) {
+      error = `Confirm the ${unpaidProvider.method === 'mpesa' ? 'M-Pesa' : 'card'} payment before completing checkout.`;
+      return;
+    }
+
     busy = true; error = ''; notice = '';
     const receiptLines = posCart.map(line => ({ ...line }));
     try {
@@ -725,14 +743,18 @@
         items: posCart.map(line => ({ product_id: line.product_id, quantity: line.quantity })),
         payments
       }) });
-      lastReceipt = { ...sale, receiptLines, cashReceived: tendered, changeDue: Math.max(0, tendered - posTotal) };
-      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = ''; posSearch = ''; posCategory = 'all';
+      lastReceipt = { ...sale, receiptLines, cashReceived: tendered, changeDue: Math.max(0, tendered - cashDue) };
+      posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = '';
+      posSearch = ''; posCategory = 'all'; mpesaPhone = '';
       paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
     } catch (err) {
-      if (err instanceof TypeError || !navigator.onLine) {
+      const containsProviderPayment = payments.some(line => line.method !== 'cash');
+      if (containsProviderPayment) {
+        error = `Payment may already have been received. Keep this checkout open, check your connection, and retry the sale before starting another payment. Details: ${err.message}`;
+      } else if (err instanceof TypeError || !navigator.onLine) {
         const key = crypto.randomUUID();
         const payload = {
           branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
@@ -745,7 +767,7 @@
           await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
           await refreshOfflineQueue();
           posCart = []; posCustomer = ''; posCustomerId = ''; cashReceived = '';
-          notice = 'Connection lost. Sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
+          notice = 'Connection lost. Cash sale saved on this device and queued for sync; it is NOT yet recorded in business reports.';
           error = '';
         } catch (queueError) { error = `Could not save offline sale: ${queueError.message}`; }
       } else { error = err.message; }
