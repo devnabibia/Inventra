@@ -94,6 +94,15 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	return writeJSON(w,http.StatusAccepted,map[string]any{"id":id,"provider":"mpesa","status":"pending","checkout_request_id":result.CheckoutRequestID,"message":result.ResponseDescription})
 }
 
+func mpesaMetadataString(value any) string {
+	switch v:=value.(type) {
+	case float64: return strconv.FormatInt(int64(v),10)
+	case int64: return strconv.FormatInt(v,10)
+	case json.Number: return v.String()
+	default: return fmt.Sprint(v)
+	}
+}
+
 func normalizeKenyanPhone(raw string) string {
 	phone:=strings.TrimSpace(strings.ReplaceAll(raw," ",""))
 	phone=strings.TrimPrefix(phone,"+")
@@ -117,9 +126,9 @@ func (s *Server) mpesaCallback(w http.ResponseWriter,r *http.Request) error {
 	var paidAmount int64
 	for _,item:=range cb.Metadata.Items{
 		switch item.Name{
-		case "MpesaReceiptNumber": receipt=fmt.Sprint(item.Value)
-		case "Amount": amount,_:=strconv.ParseFloat(fmt.Sprint(item.Value),64);if validMoney(amount){paidAmount=toCents(amount)}
-		case "PhoneNumber": phone=normalizeKenyanPhone(fmt.Sprint(item.Value))
+		case "MpesaReceiptNumber": receipt=mpesaMetadataString(item.Value)
+		case "Amount": amount,_:=strconv.ParseFloat(mpesaMetadataString(item.Value),64);if validMoney(amount){paidAmount=toCents(amount)}
+		case "PhoneNumber": phone=normalizeKenyanPhone(mpesaMetadataString(item.Value))
 		}
 	}
 	var intentStatus,storedReceipt,storedPhone string
