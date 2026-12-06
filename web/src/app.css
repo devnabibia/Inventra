@@ -427,3 +427,25 @@ input:focus, select:focus, textarea:focus {
 .overview-bottom-grid .quick-actions>button{min-height:62px}
 @media(max-width:900px){.overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.overview-metrics .metric-card{padding:13px;min-height:108px}.overview-metrics .metric-card>strong{font-size:21px}.overview-bottom-grid .quick-actions{grid-template-columns:1fr}.overview-bottom-grid .quick-actions>button{padding:10px}}
+
+/* React + TypeScript operations pulse */
+.react-insights{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(0,1.7fr);gap:16px 22px;align-items:center;margin:0 0 17px;padding:18px 20px}
+.react-insights-copy{min-width:0}
+.react-insights-kicker{font-size:9px;font-weight:800;letter-spacing:1.3px;color:#4775e8}
+.react-insights-copy h3{margin:6px 0 4px;font:800 15px Manrope,sans-serif;color:#26364d}
+.react-insights-copy p{margin:0;color:#8793a4;font-size:10px}
+.react-insights-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.react-insights-stats>div{display:grid;gap:7px;min-width:0;padding:11px 12px;border:1px solid #edf0f4;border-radius:9px;background:#fbfcfe}
+.react-insights-stats span{font-size:9px;color:#8793a4}
+.react-insights-stats strong{font:800 16px Manrope,sans-serif;color:#26364d;overflow-wrap:anywhere}
+.react-insights-stats strong.is-healthy{color:#16845b}
+.react-insights-stats strong.is-warning{color:#c47a18}
+.react-insights-footer{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:12px;border-top:1px solid #f0f2f6}
+.pulse-status{display:inline-flex;align-items:center;gap:7px;font-size:10px;font-weight:700}
+.pulse-status i{width:7px;height:7px;border-radius:50%;background:#16845b}
+.pulse-status.warning i{background:#c47a18}
+.pulse-status.healthy{color:#16845b}
+.pulse-status.warning{color:#a96b18}
+.react-insights-detail{grid-column:1/-1;margin:0;color:#718096;font-size:10px;line-height:1.6}
+@media(max-width:900px){.react-insights{grid-template-columns:1fr}.react-insights-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:620px){.react-insights{padding:14px;gap:13px}.react-insights-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.react-insights-footer{align-items:flex-start;flex-direction:column}}
