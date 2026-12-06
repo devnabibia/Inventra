@@ -80,6 +80,7 @@
   let providerPaymentStatus = '';
   let cardIntentId = '';
   let cardPaymentStatus = '';
+  let posCheckoutKey = '';
   $: posTotal = posCart.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
   $: cashChange = Math.max(0, Number(cashReceived || 0) - posTotal);
   $: posPaymentsTotal = posPayments.reduce((sum, line, index) => sum + paymentLineAmount(line, index), 0);
@@ -738,7 +739,8 @@
     busy = true; error = ''; notice = '';
     const receiptLines = posCart.map(line => ({ ...line }));
     try {
-      const sale = await api('/sales', { method: 'POST', body: JSON.stringify({
+      if (!posCheckoutKey) posCheckoutKey = crypto.randomUUID();
+      const sale = await api('/sales', { method: 'POST', headers: { 'Idempotency-Key': posCheckoutKey }, body: JSON.stringify({
         branch_id: Number(posBranchId), customer: posCustomer.trim() || null,
         customer_id: posCustomerId ? Number(posCustomerId) : null,
         shift_id: posShift.id,
@@ -748,7 +750,7 @@
       lastReceipt = { ...sale, receiptLines, cashReceived: tendered, changeDue: Math.max(0, tendered - cashDue) };
       posCart = []; posCustomer = ''; posCustomerId = ''; posPayments = [{ method: 'cash', amount: '', reference: '' }]; cashReceived = '';
       posSearch = ''; posCategory = 'all'; mpesaPhone = '';
-      paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = '';
+      paymentIntentId = ''; providerPaymentStatus = ''; cardIntentId = ''; cardPaymentStatus = ''; posCheckoutKey = '';
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
