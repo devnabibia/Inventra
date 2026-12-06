@@ -59,6 +59,7 @@ jobs:
             migrations/013_sales_returns.sql \
             migrations/014_sale_idempotency.sql \
             migrations/015_payment_intents.sql
+            migrations/016_pos_idempotency_request_hash.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
