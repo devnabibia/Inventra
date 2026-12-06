@@ -206,6 +206,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /pos/shifts/{id}/close", wrap(s.closeCashierShift))
 	mux.HandleFunc("GET /pos/shifts/{id}/report", wrap(s.cashierShiftReport))
 
+	mux.HandleFunc("GET /payments/config", wrap(s.paymentConfiguration))
 	mux.HandleFunc("POST /payments/mpesa/stkpush", wrap(s.startMpesaSTK))
 	mux.HandleFunc("POST /payments/mpesa/callback/{token}", wrap(s.mpesaCallback))
 	mux.HandleFunc("POST /payments/card/checkout", wrap(s.startCardCheckout))
