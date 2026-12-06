@@ -20,6 +20,24 @@ import (
 	"time"
 )
 
+func (s *Server) paymentConfiguration(w http.ResponseWriter, r *http.Request) error {
+	callbackBase := strings.TrimRight(os.Getenv("MPESA_CALLBACK_BASE_URL"), "/")
+	mpesaReady := os.Getenv("MPESA_CONSUMER_KEY") != "" &&
+		os.Getenv("MPESA_CONSUMER_SECRET") != "" &&
+		os.Getenv("MPESA_SHORTCODE") != "" &&
+		os.Getenv("MPESA_PASSKEY") != "" &&
+		os.Getenv("MPESA_CALLBACK_TOKEN") != "" &&
+		strings.HasPrefix(callbackBase, "https://")
+	cardReady := os.Getenv("STRIPE_SECRET_KEY") != "" &&
+		os.Getenv("STRIPE_WEBHOOK_SECRET") != "" &&
+		os.Getenv("STRIPE_SUCCESS_URL") != "" &&
+		os.Getenv("STRIPE_CANCEL_URL") != ""
+	return writeJSON(w, http.StatusOK, map[string]bool{
+		"mpesa_available": mpesaReady,
+		"card_available": cardReady,
+	})
+}
+
 type paymentIntent struct {
 	ID string `json:"id"`
 	Provider string `json:"provider"`
@@ -104,7 +122,21 @@ func (s *Server) mpesaCallback(w http.ResponseWriter,r *http.Request) error {
 	status:="failed";if cb.ResultCode==0{status="paid"}
 	res,err:=s.db.Exec(`UPDATE payment_intents SET status=?,provider_reference=?,updated_at=?
 		WHERE provider='mpesa' AND provider_request_id=? AND status='pending' AND (?='failed' OR amount_cents=?)`,status,nz(receipt),ts(time.Now()),cb.CheckoutRequestID,status,paidAmount)
-	if err!=nil{return err};n,_:=res.RowsAffected();if n==0{return errf(http.StatusNotFound,"payment request not found or callback did not match amount")}
+	if err!=nil{return err}
+	n,_:=res.RowsAffected()
+	if n==0 {
+		// Safaricom may retry a callback after a timeout. A matching terminal
+		// result is safe to acknowledge; a conflicting replay is not.
+		var currentStatus,currentReference string
+		var currentAmount int64
+		lookupErr:=s.db.QueryRow(`SELECT status,provider_reference,amount_cents FROM payment_intents
+			WHERE provider='mpesa' AND provider_request_id=?`,cb.CheckoutRequestID).Scan(&currentStatus,&currentReference,&currentAmount)
+		sameResult:=lookupErr==nil && currentStatus==status
+		if status=="paid" {
+			sameResult=sameResult && currentAmount==paidAmount && currentReference==nz(receipt)
+		}
+		if !sameResult { return errf(http.StatusNotFound,"payment request not found or callback did not match amount") }
+	}
 	return writeJSON(w,http.StatusOK,map[string]string{"ResultCode":"0","ResultDesc":"Accepted"})
 }
 
@@ -140,11 +172,34 @@ func (s *Server) stripeWebhook(w http.ResponseWriter,r *http.Request) error {
 	sec,err:=strconv.ParseInt(timestamp,10,64);if err!=nil||time.Since(time.Unix(sec,0))>5*time.Minute||time.Until(time.Unix(sec,0))>5*time.Minute{return errf(http.StatusUnauthorized,"invalid Stripe signature timestamp")}
 	mac:=hmac.New(sha256.New,[]byte(secret));mac.Write([]byte(timestamp+"."));mac.Write(raw)
 	expected:=hex.EncodeToString(mac.Sum(nil));if !hmac.Equal([]byte(expected),[]byte(signature)){return errf(http.StatusUnauthorized,"invalid Stripe signature")}
-	var event struct{Type string `json:"type"`;Data struct{Object struct{ID string `json:"id"`;ClientReferenceID string `json:"client_reference_id"`;PaymentStatus string `json:"payment_status"`} `json:"object"`} `json:"data"`}
+	var event struct {
+		Type string `json:"type"`
+		Data struct {
+			Object struct {
+				ID string `json:"id"`
+				ClientReferenceID string `json:"client_reference_id"`
+				PaymentStatus string `json:"payment_status"`
+				AmountTotal int64 `json:"amount_total"`
+				Currency string `json:"currency"`
+			} `json:"object"`
+		} `json:"data"`
+	}
 	if err=json.Unmarshal(raw,&event);err!=nil{return errf(http.StatusBadRequest,"invalid Stripe event")}
-	if event.Type=="checkout.session.completed"&&event.Data.Object.PaymentStatus=="paid"{
-		_,err=s.db.Exec(`UPDATE payment_intents SET status='paid',provider_reference=?,updated_at=? WHERE id=? AND provider='card' AND provider_request_id=? AND status='pending'`,event.Data.Object.ID,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID)
-		if err!=nil{return err}
+	if event.Type=="checkout.session.completed"&&event.Data.Object.PaymentStatus=="paid" {
+		if event.Data.Object.Currency!="kes" || event.Data.Object.AmountTotal<=0 {
+			return errf(http.StatusBadRequest,"Stripe checkout currency or amount is invalid")
+		}
+		res,updateErr:=s.db.Exec(`UPDATE payment_intents SET status='paid',provider_reference=?,updated_at=?
+			WHERE id=? AND provider='card' AND provider_request_id=? AND amount_cents=? AND status='pending'`,
+			event.Data.Object.ID,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID,event.Data.Object.AmountTotal)
+		if updateErr!=nil{return updateErr}
+		n,_:=res.RowsAffected()
+		if n==0 {
+			var status string
+			lookupErr:=s.db.QueryRow(`SELECT status FROM payment_intents WHERE id=? AND provider='card' AND provider_request_id=? AND amount_cents=?`,
+				event.Data.Object.ClientReferenceID,event.Data.Object.ID,event.Data.Object.AmountTotal).Scan(&status)
+			if lookupErr!=nil || status!="paid" { return errf(http.StatusConflict,"Stripe payment does not match a pending payment intent") }
+		}
 	}
 	return writeJSON(w,http.StatusOK,map[string]string{"received":"true"})
 }
