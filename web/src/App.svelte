@@ -1057,13 +1057,16 @@
           <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">${posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
           {#if !posShift}
             <section class="panel shift-panel">
-              <div><h3>Open your cashier shift</h3><p>Choose the branch and enter the opening cash float before serving customers.</p></div>
+              <div><h3>Start selling</h3><p>Choose your branch and opening cash float.</p></div>
               <form class="shift-form" onsubmit={startCashierShift}>
                 <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
                 <label>Opening float (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
-                <button class="btn primary" disabled={busy || !branches.length}>Open shift →</button>
+                <button class="btn primary" disabled={busy || !branches.length}>Open shift</button>
               </form>
             </section>
+          {:else}
+            <div class="pos-active-shift"><span><i class="live-dot"></i> Shift open · {branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'}</span><button class="text-button" onclick={() => view = 'reports'}>Shift reports & close →</button></div>
+          {/if}
           {#if pendingOfflineSales.length || syncingOffline}
             <div class="alert warning">
               {#if syncingOffline}Synchronising offline sales…{:else}{pendingOfflineSales.length} sale(s) saved on this device and awaiting server confirmation.{/if}
