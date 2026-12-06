@@ -66,6 +66,8 @@
   let posPayments = [{ method: 'cash', amount: '', reference: '' }];
   let posShift = null;
   let shiftReport = null;
+  let lastClosedShift = null;
+  let lastClosedShiftReport = null;
   let shiftFloat = '0';
   let shiftClosing = '';
   $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
@@ -565,7 +567,7 @@
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
       const result = await api('/pos/shifts', { method: 'POST', body: JSON.stringify({ branch_id: Number(posBranchId), opening_float: Number(shiftFloat || 0) }) });
-      posShift = result; notice = 'Cashier shift opened. You can now start checking out customers.';
+      posShift = result; lastClosedShift = null; lastClosedShiftReport = null; await loadCurrentShift(); notice = 'Cashier shift opened. You can now start checking out customers.';
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -574,7 +576,7 @@
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
       const result = await api(`/pos/shifts/${posShift.id}/close`, { method: 'POST', body: JSON.stringify({ closing_count: Number(shiftClosing) }) });
-      posShift = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`; await refreshData();
+      lastClosedShift = result; lastClosedShiftReport = await api(`/pos/shifts/${result.id}/report`); posShift = null; shiftReport = null; shiftClosing = ''; notice = `Shift closed. Expected cash: ${money(result.expected_cash)}. Difference: ${money(result.cash_difference || 0)}.`; await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -990,7 +992,7 @@
             <section class="shift-banner"><div class="shift-summary"><span class="live-dot"></span><div><strong>Shift active</strong><span>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'} · Opened {posShift.opened_at ? new Date(posShift.opened_at).toLocaleString('en-KE') : 'today'}</span><span>Opening float {money(posShift.opening_float)} · Cash sales {money(Number(posShift.expected_cash || 0) - Number(posShift.opening_float || 0))}</span><span>Expected drawer cash <b>{money(posShift.expected_cash)}</b> · M-Pesa {money(posShift.mpesa_sales)} · Card {money(posShift.card_sales)}</span></div></div><form class="shift-close" onsubmit={endCashierShift}><label>Counted cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftClosing} required placeholder="KES" /></label><div class="shift-variance" class:short={shiftCashVariance !== null && shiftCashVariance < -0.009} class:over={shiftCashVariance !== null && shiftCashVariance > 0.009}>{shiftCashVariance === null ? 'Enter drawer count to reconcile' : shiftCashVariance > 0.009 ? `Over by ${money(shiftCashVariance)}` : shiftCashVariance < -0.009 ? `Short by ${money(Math.abs(shiftCashVariance))}` : 'Drawer balances'}</div><button class="btn secondary" disabled={busy || shiftClosing === ''}>Close shift</button></form></section>
             <section class="panel shift-report-panel">
               <div class="panel-heading"><div><h3>Shift transaction report</h3><p>Sales linked to this cashier shift only · {shiftReport?.transaction_count || 0} transactions</p></div><span class="count-badge">{posShift.status}</span></div>
-              <div class="summary-grid">
+              <div class="shift-report-summary">
                 <div class="summary-card"><span>Cash sales</span><strong>{money(posShift.cash_sales)}</strong></div>
                 <div class="summary-card"><span>M-Pesa</span><strong>{money(posShift.mpesa_sales)}</strong></div>
                 <div class="summary-card"><span>Card</span><strong>{money(posShift.card_sales)}</strong></div>
@@ -1001,6 +1003,20 @@
               {:else}
                 <p class="empty-state">No completed sales have been recorded against this shift yet.</p>
               {/if}
+            </section>
+          {/if}
+          {#if !posShift && lastClosedShift}
+            <section class="panel shift-report-panel">
+              <div class="panel-heading"><div><h3>Last closed shift report</h3><p>Shift #{lastClosedShift.id} · {lastClosedShiftReport?.transaction_count || 0} linked transactions · Closed {lastClosedShift.closed_at ? new Date(lastClosedShift.closed_at).toLocaleString('en-KE') : 'just now'}</p></div><span class="count-badge">Closed</span></div>
+              <div class="shift-report-summary">
+                <div class="metric-card"><span>Cash sales</span><strong>{money(lastClosedShift.cash_sales)}</strong></div>
+                <div class="metric-card"><span>M-Pesa</span><strong>{money(lastClosedShift.mpesa_sales)}</strong></div>
+                <div class="metric-card"><span>Card</span><strong>{money(lastClosedShift.card_sales)}</strong></div>
+                <div class="metric-card"><span>Cash variance</span><strong>{money(lastClosedShift.cash_difference || 0)}</strong></div>
+              </div>
+              {#if lastClosedShiftReport?.sales?.length}
+                <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Time</th><th>Customer</th><th>Payment</th><th class="right">Total</th><th>Status</th></tr></thead><tbody>{#each lastClosedShiftReport.sales as shiftSale}<tr><td class="strong">#{shiftSale.id}</td><td>{shiftSale.created_at ? new Date(shiftSale.created_at).toLocaleString('en-KE') : '—'}</td><td>{shiftSale.customer || 'Walk-in'}</td><td>{shiftSale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(shiftSale.total)}</td><td>{shiftSale.status}</td></tr>{/each}</tbody></table></div>
+              {:else}<p class="empty-state">No sales were linked to this shift.</p>{/if}
             </section>
           {/if}
           {#if pendingOfflineSales.length || syncingOffline}
