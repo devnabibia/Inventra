@@ -411,3 +411,19 @@ input:focus, select:focus, textarea:focus {
 .nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nav-count{flex:0 0 auto}
 @media(max-width:760px){.nav-link{gap:9px}.nav-icon{flex-basis:28px;width:28px;height:28px}}
+
+
+/* Dashboard overview: simple hierarchy and responsive metrics */
+.overview-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.overview-metrics .metric-card{min-height:118px;padding:17px 18px}
+.overview-metrics .metric-card>strong{font-size:24px}
+.overview-bottom-grid{align-items:stretch}
+.overview-bottom-grid>.panel{min-width:0}
+.overview-bottom-grid .rank-list{margin-top:2px}
+.overview-bottom-grid .rank-item{padding:12px 0}
+.overview-bottom-grid .rank-copy{min-width:0}
+.overview-bottom-grid .rank-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overview-bottom-grid .quick-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.overview-bottom-grid .quick-actions>button{min-height:62px}
+@media(max-width:900px){.overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.overview-metrics .metric-card{padding:13px;min-height:108px}.overview-metrics .metric-card>strong{font-size:21px}.overview-bottom-grid .quick-actions{grid-template-columns:1fr}.overview-bottom-grid .quick-actions>button{padding:10px}}
