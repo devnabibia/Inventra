@@ -863,15 +863,17 @@
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
         {#if notice}<div class="alert success">{notice}<button onclick={() => notice = ''}>×</button></div>{/if}
         {#if view === 'overview'}
-          <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>Here’s what’s happening across your business today.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh overview</button></div>
-          <section class="metric-grid">
-            <article class="metric-card"><div class="metric-top"><span>Total products</span><span class="metric-icon violet">▦</span></div><strong>{products.length}</strong><small>Active products in catalogue</small></article>
+          <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>A clear view of today's activity and your business performance.</p></div><button class="btn secondary" onclick={refreshData} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh overview'}</button></div>
+          <section class="metric-grid overview-metrics">
+            <article class="metric-card"><div class="metric-top"><span>Today's revenue</span><span class="metric-icon green">↗</span></div><strong>{money(posTodayRevenue)}</strong><small>Completed sales today</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Orders today</span><span class="metric-icon blue">▤</span></div><strong>{posTodaySales.length}</strong><small>Completed transactions</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Sales revenue</span><span class="metric-icon violet">◈</span></div><strong>{money(summary.totals?.revenue)}</strong><small>{summary.totals?.orders || 0} orders in report range</small></article>
+            <article class="metric-card"><div class="metric-top"><span>Total products</span><span class="metric-icon violet">▦</span></div><strong>{products.length}</strong><small>Items in your catalogue</small></article>
             <article class="metric-card"><div class="metric-top"><span>Branches</span><span class="metric-icon blue">⌂</span></div><strong>{branches.length}</strong><small>Business locations</small></article>
-            <article class="metric-card"><div class="metric-top"><span>Sales revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>{summary.totals?.orders || 0} completed orders in range</small></article>
             <article class="metric-card"><div class="metric-top"><span>Low-stock alerts</span><span class="metric-icon orange">!</span></div><strong>{lowStock.length}</strong><small>{lowStock.length ? 'Items need replenishment' : 'Stock levels look healthy'}</small></article>
           </section>
           <section class="content-grid">
-            <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest completed transactions</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
+            <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest transactions from your business</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
               {#if sales.length}
                 <div class="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th class="right">Total</th><th>Status</th><th>Receipt</th></tr></thead><tbody>{#each sales.slice(0,6) as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{dateLabel(sale.created_at)}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td><button class="text-button" onclick={() => loadReceipt(sale)} disabled={receiptLoadingId === sale.id || sale.status !== 'completed'}>{receiptLoadingId === sale.id ? 'Loading…' : 'Reprint'}</button></td></tr>{/each}</tbody></table></div>
               {:else}<div class="empty-state"><span>↗</span><strong>No sales recorded yet</strong><p>Your completed sales will appear here.</p><button class="btn secondary" onclick={() => view = 'sales'}>Record a sale</button></div>{/if}
@@ -883,7 +885,14 @@
               <button class="text-button panel-link" onclick={() => view = 'stock'}>Open stock control →</button>
             </article>
           </section>
-          <section class="panel quick-panel"><div class="panel-heading"><div><h3>Quick actions</h3><p>Common tasks, one click away</p></div></div><div class="quick-actions"><button onclick={() => view = 'products'}><span class="quick-icon violet">＋</span><span><strong>Add product</strong><small>Expand your catalogue</small></span><b>→</b></button><button onclick={() => view = 'branches'}><span class="quick-icon blue">⌂</span><span><strong>Add branch</strong><small>Manage another location</small></span><b>→</b></button><button onclick={() => view = 'stock'}><span class="quick-icon green">⇄</span><span><strong>Receive stock</strong><small>Update available quantities</small></span><b>→</b></button><button onclick={() => view = 'sales'}><span class="quick-icon orange">↗</span><span><strong>Record sale</strong><small>Capture a new transaction</small></span><b>→</b></button></div></section>
+          <section class="content-grid overview-bottom-grid">
+            <article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Best performers by sales revenue</p></div><button class="text-button" onclick={() => view = 'reports'}>View reports →</button></div>
+              {#if topProducts.length}
+                <div class="rank-list">{#each topProducts.slice(0,5) as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units sold · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>
+              {:else}<div class="empty-state small"><strong>No product sales yet</strong><p>Your best-selling products will appear here after sales are recorded.</p></div>{/if}
+            </article>
+            <article class="panel quick-panel"><div class="panel-heading"><div><h3>Quick actions</h3><p>Common tasks, one click away</p></div></div><div class="quick-actions"><button onclick={() => view = 'pos'}><span class="quick-icon green">▣</span><span><strong>Open POS</strong><small>Start a checkout</small></span><b>→</b></button><button onclick={() => view = 'products'}><span class="quick-icon violet">＋</span><span><strong>Add product</strong><small>Expand your catalogue</small></span><b>→</b></button><button onclick={() => view = 'stock'}><span class="quick-icon blue">⇄</span><span><strong>Receive stock</strong><small>Update quantities</small></span><b>→</b></button><button onclick={() => view = 'reports'}><span class="quick-icon orange">▥</span><span><strong>View reports</strong><small>Review performance</small></span><b>→</b></button></div></article>
+          </section>
         {:else if view === 'products'}
           <div class="page-heading"><div><span class="eyebrow">CATALOGUE</span><h1>Products</h1><p>Manage the items your business buys and sells.</p></div></div>
           <section class="content-grid management-grid">
