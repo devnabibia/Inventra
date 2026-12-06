@@ -47,6 +47,12 @@ func TestSaleIdempotencyPreventsDuplicateOfflineRetries(t *testing.T) {
 	if second.Code!=http.StatusOK { t.Fatalf("retry: %d %s",second.Code,second.Body.String()) }
 	var secondSale Sale; _=json.Unmarshal(second.Body.Bytes(),&secondSale)
 	if firstSale.ID!=secondSale.ID { t.Fatalf("retry created a second sale: first=%d second=%d",firstSale.ID,secondSale.ID) }
+
+	// A key is bound to its original request. Reusing it for a different
+	// basket must fail rather than silently returning the earlier receipt.
+	changedPayload:=map[string]any{"branch_id":branch.ID,"items":[]any{map[string]any{"product_id":product.ID,"quantity":1}}}
+	mismatch:=call("POST","/sales",changedPayload,"offline-checkout-1")
+	if mismatch.Code!=http.StatusConflict { t.Fatalf("reused key with changed basket: %d %s",mismatch.Code,mismatch.Body.String()) }
 	var tenantID int64
 	if err:=db.QueryRow("SELECT tenant_id FROM branches WHERE id=?",branch.ID).Scan(&tenantID); err!=nil { t.Fatal(err) }
 	var remaining int64

@@ -64,6 +64,7 @@ func ensureTenantFoundation(db *sql.DB) error {
 			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
 			idempotency_key TEXT NOT NULL,
 			sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+			request_hash TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			UNIQUE(tenant_id,idempotency_key)
 		)`,
@@ -172,6 +173,29 @@ func ensureTenantFoundation(db *sql.DB) error {
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
 			return fmt.Errorf("create tenant foundation: %w", err)
+		}
+	}
+
+	// Add the request fingerprint to existing POS idempotency records. An
+	// empty fingerprint is retained for legacy keys created before this upgrade.
+	idempotencyColumns, err := db.Query("PRAGMA table_info(sale_idempotency)")
+	if err != nil { return fmt.Errorf("inspect sale_idempotency columns: %w", err) }
+	hasRequestHash := false
+	for idempotencyColumns.Next() {
+		var cid, notnull, pk int
+		var name, dataType string
+		var defaultValue any
+		if err := idempotencyColumns.Scan(&cid, &name, &dataType, &notnull, &defaultValue, &pk); err != nil {
+			idempotencyColumns.Close()
+			return fmt.Errorf("read sale_idempotency columns: %w", err)
+		}
+		if name == "request_hash" { hasRequestHash = true }
+	}
+	if err := idempotencyColumns.Err(); err != nil { idempotencyColumns.Close(); return err }
+	idempotencyColumns.Close()
+	if !hasRequestHash {
+		if _, err := db.Exec("ALTER TABLE sale_idempotency ADD COLUMN request_hash TEXT NOT NULL DEFAULT ''"); err != nil {
+			return fmt.Errorf("add sale_idempotency request_hash: %w", err)
 		}
 	}
 
