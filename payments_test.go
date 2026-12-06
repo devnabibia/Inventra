@@ -68,6 +68,26 @@ func TestMpesaCallbackRequiresMatchingAmountPhoneAndReceipt(t *testing.T) {
 	if status!="paid"||receipt!="RCP003" { t.Fatalf("duplicate callback changed result: status=%s receipt=%s",status,receipt) }
 }
 
+func TestMpesaFailureCallbackMarksIntentFailed(t *testing.T) {
+	t.Setenv("MPESA_CALLBACK_TOKEN",testMpesaCallbackToken)
+	db,err:=openDB(filepath.Join(t.TempDir(),"payments-failed.db"))
+	if err!=nil { t.Fatal(err) }
+	defer db.Close()
+	_,err=db.Exec(`INSERT INTO payment_intents
+		(id,tenant_id,provider,amount_cents,status,phone,provider_request_id,created_at,updated_at)
+		VALUES('intent-failed',1,'mpesa',2500,'pending','254712345678','ws_CO_failed','now','now')`)
+	if err!=nil { t.Fatal(err) }
+	handler:=newServer(db,"").routes()
+	callback:=map[string]any{"CheckoutRequestID":"ws_CO_failed","ResultCode":1032,"ResultDesc":"Request cancelled"}
+	first:=mpesaCallbackRequest(t,handler,testMpesaCallbackToken,callback)
+	if first.Code!=http.StatusOK { t.Fatalf("failure callback: %d %s",first.Code,first.Body.String()) }
+	var status string
+	if err:=db.QueryRow("SELECT status FROM payment_intents WHERE id='intent-failed'").Scan(&status);err!=nil { t.Fatal(err) }
+	if status!="failed" { t.Fatalf("cancelled payment status=%q, want failed",status) }
+	again:=mpesaCallbackRequest(t,handler,testMpesaCallbackToken,callback)
+	if again.Code!=http.StatusOK { t.Fatalf("duplicate failure callback: %d",again.Code) }
+}
+
 func TestMpesaCallbackRejectsWrongToken(t *testing.T) {
 	t.Setenv("MPESA_CALLBACK_TOKEN",testMpesaCallbackToken)
 	db,err:=openDB(filepath.Join(t.TempDir(),"payments-token.db"))
