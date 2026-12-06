@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"time"
 	"strings"
@@ -162,6 +163,9 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		if _, seen := qty[it.ProductID]; !seen {
 			order = append(order, it.ProductID)
 		}
+		if it.Quantity > math.MaxInt64-qty[it.ProductID] {
+			return errf(http.StatusUnprocessableEntity, "combined item quantity is too large")
+		}
 		qty[it.ProductID] += it.Quantity
 	}
 
@@ -199,7 +203,14 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 			if _, err := changeStock(tx, tenantIDFromRequest(r), in.BranchID, pid, -n, "sale", fmt.Sprintf("SALE-%d", saleID), nil); err != nil {
 				return err
 			}
-			total += n * p.unitCents
+			if p.unitCents > 0 && n > math.MaxInt64/p.unitCents {
+				return errf(http.StatusUnprocessableEntity, "sale total is too large")
+			}
+			lineTotal := n * p.unitCents
+			if lineTotal > math.MaxInt64-total {
+				return errf(http.StatusUnprocessableEntity, "sale total is too large")
+			}
+			total += lineTotal
 		}
 		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ? AND tenant_id = ?`, total, saleID, tenantIDFromRequest(r))
 		if err != nil { return err }
@@ -211,7 +222,11 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 			if method != "cash" && method != "mpesa" && method != "card" { return errf(http.StatusUnprocessableEntity, "payment method must be cash, mpesa or card") }
 			if !validMoney(payment.Amount) || toCents(payment.Amount) <= 0 { return errf(http.StatusUnprocessableEntity, "payment amount must be greater than zero") }
 			if payment.Reference != nil && len(strings.TrimSpace(*payment.Reference)) > 120 { return errf(http.StatusUnprocessableEntity, "payment reference must be at most 120 characters") }
-			paid += toCents(payment.Amount)
+			paymentCents := toCents(payment.Amount)
+			if paymentCents > math.MaxInt64-paid {
+				return errf(http.StatusUnprocessableEntity, "payment total is too large")
+			}
+			paid += paymentCents
 		}
 		if paid != total { return errf(http.StatusUnprocessableEntity, "payment amounts must add up exactly to the sale total") }
 		var shiftValue any
