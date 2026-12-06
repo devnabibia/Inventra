@@ -647,6 +647,7 @@
   }
 
   async function startMpesaPayment() {
+    paymentIntentId = ''; providerPaymentStatus = ''; mpesaIntentAmount = 0; posPayments = [];
     const amount = mpesaAmountDue();
     if (!posTotal || amount <= 0 || !mpesaPhone.trim()) { error = 'Enter a Kenyan mobile number and a positive M-Pesa balance first.'; return; }
     busy = true; error = ''; notice = '';
@@ -663,6 +664,7 @@
   }
 
   async function startCardPayment() {
+    cardIntentId = ''; cardPaymentStatus = ''; cardIntentAmount = 0; posPayments = [];
     if (!posTotal) { error = 'Add items to the cart first.'; return; }
     const checkoutWindow = window.open('about:blank', '_blank');
     busy = true; error = ''; notice = '';
