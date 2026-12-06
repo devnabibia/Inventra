@@ -271,3 +271,33 @@ code{font-size:9px;color:#61728a;background:#f4f6f9;padding:3px 5px;border-radiu
 .cash-shortcuts button{height:29px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#43536a;font-size:9px;font-weight:700}
 .cash-shortcuts button:hover{border-color:#9eb3ff;background:#f5f7ff}
 @media(max-width:520px){.cart-line{grid-template-columns:minmax(0,1fr) auto auto 14px}.quantity-control{grid-template-columns:23px 36px 23px}}
+
+
+/* POS receipt, shift reconciliation and cashier history */
+.shift-banner{align-items:flex-start}
+.shift-summary{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.shift-summary>div{display:grid;gap:6px;color:var(--muted);font-size:10px}
+.shift-summary strong{color:#16744e;font-size:12px}
+.shift-close{align-items:flex-start;flex-wrap:wrap;min-width:260px}
+.shift-close label{flex:1}
+.shift-variance{align-self:center;min-width:150px;color:#68768b;font-size:10px;font-weight:700}
+.shift-variance.short{color:#b54740}.shift-variance.over{color:#16744e}
+.receipt-brand{display:grid;gap:4px;padding:4px 0 13px;border-bottom:1px dashed #dce3ed;color:var(--ink)}
+.receipt-brand strong{font:800 18px Manrope;letter-spacing:.3px}.receipt-brand span{font-size:9px;letter-spacing:1.4px;color:var(--muted)}
+.receipt-columns,.receipt-item{display:grid;grid-template-columns:minmax(0,1fr) 38px 82px 90px;gap:8px;align-items:center}
+.receipt-columns{padding:11px 0 7px;color:var(--muted);font-size:9px;font-weight:700;text-transform:uppercase;border-bottom:1px solid var(--line)}
+.receipt-item{padding:9px 0;border-bottom:1px solid #f0f2f6;color:#68768b;font-size:10px}
+.receipt-item>span:first-child{display:grid;gap:3px}.receipt-item small{font-size:9px;color:#9aa5b3}
+.receipt-item strong{text-align:right;color:var(--ink)}
+.receipt-foot{margin-top:14px;padding-top:12px;border-top:1px dashed #dce3ed;text-align:center;color:var(--muted);font-size:9px}
+.history-search{width:100%;max-width:360px;height:38px;margin:0 0 13px;font-size:11px}
+@media(max-width:700px){.shift-close{min-width:0;flex-direction:column}.shift-close label{width:100%}.shift-close .btn{width:100%}.receipt-columns,.receipt-item{grid-template-columns:minmax(0,1fr) 28px 70px 78px;gap:5px}.receipt-panel{overflow:hidden}}
+@media print{
+  @page{size:80mm auto;margin:5mm}
+  body{background:#fff!important;color:#000!important;font-family:Arial,sans-serif!important}
+  #pos-receipt{position:absolute;inset:0;width:70mm!important;max-width:70mm!important;padding:0!important;margin:0!important;border:0!important;box-shadow:none!important;background:#fff!important}
+  #pos-receipt *{color:#000!important;box-shadow:none!important}
+  #pos-receipt .receipt-head button{display:none!important}
+  #pos-receipt .receipt-brand{text-align:center}
+  #pos-receipt .receipt-item,#pos-receipt .receipt-columns{font-size:9px}
+}
