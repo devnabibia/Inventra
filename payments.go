@@ -30,6 +30,10 @@ type paymentIntent struct {
 	CreatedAt string `json:"created_at"`
 }
 
+func markPaymentIntentFailed(s *Server,id string,tenantID int64) {
+	_,_ = s.db.Exec(`UPDATE payment_intents SET status='failed',updated_at=? WHERE id=? AND tenant_id=? AND status='pending'`,ts(time.Now()),id,tenantID)
+}
+
 func newPaymentID() (string,error) {
 	b:=make([]byte,16)
 	if _,err:=rand.Read(b);err!=nil{return "",err}
@@ -77,9 +81,10 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	account:=strings.TrimSpace(in.Reference);if account==""{account="INV-"+id[:12]};if len(account)>12{account=account[:12]}
 	payload:=map[string]any{"BusinessShortCode":shortcode,"Password":password,"Timestamp":stamp,"TransactionType":"CustomerPayBillOnline","Amount":int64(toCents(in.Amount)/100),"PartyA":phone,"PartyB":shortcode,"PhoneNumber":phone,"CallBackURL":callback,"AccountReference":account,"TransactionDesc":description}
 	body,_:=json.Marshal(payload)
-	stkReq,_:=http.NewRequestWithContext(r.Context(),http.MethodPost,base+"/mpesa/stkpush/v1/processrequest",bytes.NewReader(body))
+	stkReq,err:=http.NewRequestWithContext(r.Context(),http.MethodPost,base+"/mpesa/stkpush/v1/processrequest",bytes.NewReader(body))
+	if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err }
 	stkReq.Header.Set("Authorization","Bearer "+token.AccessToken);stkReq.Header.Set("Content-Type","application/json")
-	stkResp,err:=client.Do(stkReq);if err!=nil{return err};defer stkResp.Body.Close()
+	stkResp,err:=client.Do(stkReq);if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err };defer stkResp.Body.Close()
 	var result struct{MerchantRequestID string `json:"MerchantRequestID"`;CheckoutRequestID string `json:"CheckoutRequestID"`;ResponseCode string `json:"ResponseCode"`;ResponseDescription string `json:"ResponseDescription"`}
 	if err=json.NewDecoder(stkResp.Body).Decode(&result);err!=nil{
 		_,_ = s.db.Exec(`UPDATE payment_intents SET status='failed',updated_at=? WHERE id=? AND tenant_id=? AND status='pending'`,ts(time.Now()),id,tenantIDFromRequest(r))
@@ -170,12 +175,13 @@ func (s *Server) startCardCheckout(w http.ResponseWriter,r *http.Request) error 
 	if _,err=s.db.Exec(`INSERT INTO payment_intents(id,tenant_id,provider,amount_cents,status,created_at,updated_at) VALUES(?,?, 'card', ?, 'pending', ?, ?)`,id,tenantIDFromRequest(r),toCents(in.Amount),now,now);err!=nil{return err}
 	desc:=in.Description;if desc==""{desc="Inventra checkout"}
 	form:=url.Values{"mode":{"payment"},"success_url":{success+"?payment_intent="+id},"cancel_url":{cancel},"client_reference_id":{id},"metadata[intent_id]":{id},"line_items[0][price_data][currency]":{"kes"},"line_items[0][price_data][unit_amount]":{strconv.FormatInt(toCents(in.Amount),10)},"line_items[0][price_data][product_data][name]":{desc},"line_items[0][quantity]":{"1"}}
-	req,_:=http.NewRequestWithContext(r.Context(),http.MethodPost,"https://api.stripe.com/v1/checkout/sessions",strings.NewReader(form.Encode()))
+	req,err:=http.NewRequestWithContext(r.Context(),http.MethodPost,"https://api.stripe.com/v1/checkout/sessions",strings.NewReader(form.Encode()))
+	if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err }
 	req.SetBasicAuth(secret,"");req.Header.Set("Content-Type","application/x-www-form-urlencoded");req.Header.Set("Idempotency-Key","touchin-card-"+id)
-	resp,err:=(&http.Client{Timeout:20*time.Second}).Do(req);if err!=nil{return err};defer resp.Body.Close()
+	resp,err:=(&http.Client{Timeout:20*time.Second}).Do(req);if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err };defer resp.Body.Close()
 	var result struct{ID string `json:"id"`;URL string `json:"url"`;Error struct{Message string `json:"message"`} `json:"error"`}
-	if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return errf(http.StatusBadGateway,"invalid card gateway response")}
-	if resp.StatusCode<200||resp.StatusCode>=300{return errf(http.StatusBadGateway,"card checkout failed: %s",result.Error.Message)}
+	if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return errf(http.StatusBadGateway,"invalid card gateway response") }
+	if resp.StatusCode<200||resp.StatusCode>=300||result.ID==""||result.URL=="" { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return errf(http.StatusBadGateway,"card checkout failed: %s",result.Error.Message) }
 	_,err=s.db.Exec(`UPDATE payment_intents SET provider_request_id=?,checkout_url=?,updated_at=? WHERE id=? AND tenant_id=?`,result.ID,result.URL,ts(time.Now()),id,tenantIDFromRequest(r))
 	if err!=nil{return err}
 	return writeJSON(w,http.StatusAccepted,map[string]any{"id":id,"provider":"card","status":"pending","checkout_url":result.URL})
@@ -194,6 +200,9 @@ func (s *Server) stripeWebhook(w http.ResponseWriter,r *http.Request) error {
 	if err=json.Unmarshal(raw,&event);err!=nil{return errf(http.StatusBadRequest,"invalid Stripe event")}
 	if event.Type=="checkout.session.completed"&&event.Data.Object.PaymentStatus=="paid"{
 		_,err=s.db.Exec(`UPDATE payment_intents SET status='paid',provider_reference=?,updated_at=? WHERE id=? AND provider='card' AND provider_request_id=? AND status='pending'`,event.Data.Object.ID,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID)
+		if err!=nil{return err}
+	} else if event.Type=="checkout.session.expired"||event.Type=="checkout.session.async_payment_failed" {
+		_,err=s.db.Exec(`UPDATE payment_intents SET status='failed',updated_at=? WHERE id=? AND provider='card' AND provider_request_id=? AND status='pending'`,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID)
 		if err!=nil{return err}
 	}
 	return writeJSON(w,http.StatusOK,map[string]string{"received":"true"})
