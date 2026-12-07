@@ -324,11 +324,11 @@
   }
 
   async function logout() {
-    if (busy) return;
     const oldToken = token;
-    busy = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
     try {
-      if (oldToken) await fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` }, keepalive: true });
+      if (oldToken) await fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` }, keepalive: true, signal: controller.signal });
     } catch {
       // Clear the local session even if the server cannot be reached; its token will expire naturally.
     } finally {
@@ -339,7 +339,7 @@
       activeCustomer = null; customerSales = []; memberships = [];
       posCart = []; posShift = null; lastReceipt = null; pendingOfflineSales = [];
       returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
-      busy = false;
+      window.clearTimeout(timeout);
     }
   }
 
