@@ -1,5 +1,5 @@
-const CACHE_NAME = 'touchin-shell-v2';
-const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/touchin-192.svg', '/icons/touchin-512.svg'];
+const CACHE_NAME = 'inventra-shell-v3';
+const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/inventra-192.svg', '/icons/inventra-512.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -9,7 +9,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(
-      keys.filter((key) => key.startsWith('touchin-shell-') && key !== CACHE_NAME)
+      keys.filter((key) => (key.startsWith('touchin-shell-') || key.startsWith('inventra-shell-')) && key !== CACHE_NAME)
         .map((key) => caches.delete(key))
     ))
   );
