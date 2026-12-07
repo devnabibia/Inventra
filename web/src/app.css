@@ -485,3 +485,17 @@ input:focus, select:focus, textarea:focus {
 @keyframes touchin-pulse{50%{opacity:.35;box-shadow:0 0 0 4px #94a3b833}}
 @media(prefers-reduced-motion:reduce){.pulse-status.api-checking i{animation:none}}
 @media(max-width:620px){.react-health-group{align-items:flex-start;flex-direction:column;gap:8px}.react-insights-footer{gap:12px}}
+
+
+/* Focused cashier summary and clearer checkout touch targets */
+.pos-daily-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:0 0 16px}
+.pos-daily-summary article{min-width:0;padding:13px 15px;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow)}
+.pos-daily-summary article>span,.pos-daily-summary small{display:block;color:var(--muted);font-size:10px}
+.pos-daily-summary article>strong{display:block;margin:7px 0 4px;color:var(--ink);font:800 clamp(15px,1.5vw,20px) Manrope,sans-serif;letter-spacing:-.5px;overflow-wrap:anywhere}
+.pos-daily-summary .pos-summary-net{background:#f5f8ff;border-color:#dce5ff}
+.pos-daily-summary .pos-summary-net strong{color:var(--blue-dark)}
+.pos-checkout .btn.primary.full{min-height:50px;font-size:14px;font-weight:800}
+.pos-products .pos-product{min-height:120px}
+.pos-stock-alert{cursor:pointer}
+@media(max-width:1050px){.pos-daily-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:620px){.pos-daily-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pos-daily-summary article{padding:11px}.pos-daily-summary article>strong{font-size:16px}.pos-checkout .btn.primary.full{min-height:52px}}
