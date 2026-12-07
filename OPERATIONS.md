@@ -25,9 +25,54 @@ When prompted, enter the backup passphrase. Verify that the restored database co
 
 ## Application health and monitoring
 
-Render uses `GET /health` as the service health-check path. The endpoint checks database connectivity and reports database latency, application uptime and check time. A database connection failure returns HTTP 503.
+Render uses `GET /health` as the service health-check path. The endpoint checks database connectivity and reports database latency, application uptime, check time, and a snapshot of the Go SQL connection pool: open, in-use, idle, maximum open connections, wait count and cumulative wait duration. A database connection failure returns HTTP 503.
 
 Use the Render service's Metrics tab to review CPU, memory, request volume and latency. Configure Render failure notifications for service deploy failures and crashes. The in-app **Stock alerts** page displays branch-level products at or below their reorder levels.
+
+## Database connection pool sizing
+
+The PostgreSQL pool is configurable per API instance:
+
+| Variable | Default | Allowed value |
+| --- | ---: | --- |
+| `DB_MAX_OPEN_CONNS` | 10 | 1–500 |
+| `DB_MAX_IDLE_CONNS` | min(5, max open) | 0–max open |
+| `DB_CONN_MAX_LIFETIME` | 30m | Positive Go duration |
+| `DB_CONN_MAX_IDLE_TIME` | 5m | Positive Go duration |
+
+These are **per-instance** settings. Before increasing instance count or pool size, calculate:
+
+`maximum application connections = instance count × DB_MAX_OPEN_CONNS`
+
+Reserve additional connections for migrations, administration, monitoring and other services. Keep the aggregate within the actual PostgreSQL connection budget (including any provider pooler limits). Do not raise the pool to an arbitrary large number: too many concurrent database queries can reduce throughput.
+
+Start with conservative values, inspect `/health` pool wait metrics and database active connections, then tune from measured load. SQLite's local-development pool remains single-connection.
+
+## Staged load test (read-only)
+
+The k6 scenario in `loadtest/inventra-read.js` exercises authenticated product, stock, sales and low-stock reads. It ramps gradually to 1,000 virtual users, holds the target, and checks for under 1% failed requests and p95 latency under 1 second. These are initial acceptance targets, not a claim that production already meets them.
+
+Install k6, then run against a **staging environment with synthetic test data** and a dedicated test account:
+
+```bash
+INVENTRA_BASE_URL="https://your-staging-api.example" \
+INVENTRA_TOKEN="YOUR_STAGING_USER_BEARER_TOKEN" \
+TARGET_VUS=1000 \
+k6 run loadtest/inventra-read.js
+```
+
+On PowerShell:
+
+```powershell
+$env:INVENTRA_BASE_URL="https://your-staging-api.example"
+$env:INVENTRA_TOKEN="YOUR_STAGING_USER_BEARER_TOKEN"
+$env:TARGET_VUS="1000"
+k6 run loadtest/inventra-read.js
+```
+
+The script refuses known production hostnames unless `ALLOW_PRODUCTION_LOAD_TEST=true` is explicitly set. Do not set that override without a maintenance window, approval, and a plan to protect customer traffic. The scenario is read-only; it does not create sales, charge M-Pesa/card payments, or mutate stock.
+
+Run at 100, 250, 500 and 1,000 VUs before making a capacity claim. Record p50/p95/p99 latency, request rate, error rate, Render CPU/memory, instance count, database active connections, and pool wait count/duration. Afterward, verify database health and data integrity. A passing read-only test is necessary but not sufficient for checkout capacity: separately validate concurrent stock deduction, idempotent sale retries, tenant isolation and payment callbacks in staging.
 
 ## Account security
 
