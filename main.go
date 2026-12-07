@@ -125,6 +125,7 @@ func openDB(path string) (*sql.DB, error) {
 
 type Server struct {
 	db     *database
+	startedAt time.Time
 	apiKey string
 	production bool
 	corsOrigins []string
@@ -137,7 +138,7 @@ func newServer(db *sql.DB, apiKey string) *Server {
 }
 
 func newServerWithDB(db *database, apiKey string) *Server {
-	return &Server{db: db, apiKey: apiKey, authAttempts: make(map[string]authAttemptWindow)}
+	return &Server{db: db, apiKey: apiKey, startedAt: time.Now().UTC(), authAttempts: make(map[string]authAttemptWindow)}
 }
 
 func (s *Server) routes() http.Handler {
@@ -159,11 +160,20 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
+		started := time.Now()
 		if err := s.db.PingContext(ctx); err != nil {
-			_ = writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy", "database": "unavailable"})
+			_ = writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"status": "unhealthy", "database": "unavailable",
+				"checked_at": time.Now().UTC().Format(time.RFC3339),
+			})
 			return
 		}
-		_ = writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "database": "ok"})
+		_ = writeJSON(w, http.StatusOK, map[string]any{
+			"status": "ok", "database": "ok",
+			"database_latency_ms": time.Since(started).Milliseconds(),
+			"uptime_seconds": int64(time.Since(s.startedAt).Seconds()),
+			"checked_at": time.Now().UTC().Format(time.RFC3339),
+		})
 	})
 
 	mux.HandleFunc("POST /branches", s.requireRoles(wrap(s.createBranch), "owner", "manager"))
