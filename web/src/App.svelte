@@ -60,7 +60,19 @@
   let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
   let adjustStockForm = { branch_id: '', product_id: '', quantity_change: -1, note: '' };
-  let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, note: '' };
+  let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, notes: '' };
+  let stockTransfers = [];
+  let transferStatusFilter = 'all';
+  let transferSearch = '';
+  let receivingTransfer = null;
+  let transferReceiveQuantity = 1;
+  let transferReceiveNotes = '';
+  $: filteredStockTransfers = stockTransfers.filter(item => {
+    const q = transferSearch.trim().toLowerCase();
+    const matches = !q || [item.transfer_number, item.from_branch_name, item.to_branch_name, item.product_name, item.sku].some(value => String(value || '').toLowerCase().includes(q));
+    return matches && (transferStatusFilter === 'all' || item.status === transferStatusFilter);
+  });
+  $: transferAvailableStock = Number(stock.find(item => Number(item.branch_id) === Number(transferForm.from_branch_id) && Number(item.product_id) === Number(transferForm.product_id))?.quantity || 0);
   let saleForm = { branch_id: '', product_id: '', quantity: 1, customer: '' };
   let posBranchId = '';
   let posCustomer = '';
@@ -553,16 +565,55 @@
     finally { busy = false; }
   }
 
-  async function transferStock(event) {
+  async function loadStockTransfers() {
+    try { stockTransfers = await api('/stock/transfers?limit=200') || []; }
+    catch (err) { error = err.message; }
+  }
+
+  async function createStockTransfer(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
-      await api('/stock/transfer', { method: 'POST', body: JSON.stringify({
+      const transfer = await api('/stock/transfers', { method: 'POST', body: JSON.stringify({
         from_branch_id: Number(transferForm.from_branch_id), to_branch_id: Number(transferForm.to_branch_id),
-        product_id: Number(transferForm.product_id), quantity: Number(transferForm.quantity), note: transferForm.note
+        product_id: Number(transferForm.product_id), quantity: Number(transferForm.quantity), notes: transferForm.notes
       }) });
-      notice = 'Stock transferred. Both branch ledgers have been updated.';
-      transferForm = { ...transferForm, quantity: 1, note: '' };
-      await refreshData();
+      notice = 'Transfer request ' + transfer.transfer_number + ' created. Source stock has not moved yet.';
+      transferForm = { ...transferForm, quantity: 1, notes: '' };
+      await loadStockTransfers();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function stockTransferAction(id, action) {
+    const prompts = { approve: 'Approve this stock transfer request?', reject: 'Reject this transfer request?', cancel: 'Cancel this transfer request?', dispatch: 'Dispatch the requested quantity? Source stock will be deducted now.' };
+    if (prompts[action] && !confirm(prompts[action])) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const updated = await api('/stock/transfers/' + id + '/' + action, { method: 'POST' });
+      notice = 'Transfer ' + updated.transfer_number + ' updated: ' + updated.status.replace('_', ' ') + '.';
+      await loadStockTransfers();
+      if (action === 'dispatch') await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function beginReceiveStockTransfer(item) {
+    receivingTransfer = item;
+    transferReceiveQuantity = Math.max(1, item.quantity_dispatched - item.quantity_received);
+    transferReceiveNotes = '';
+  }
+
+  async function receiveStockTransfer(event) {
+    event.preventDefault();
+    if (!receivingTransfer) return;
+    busy = true; error = ''; notice = '';
+    try {
+      const updated = await api('/stock/transfers/' + receivingTransfer.id + '/receive', { method: 'POST', body: JSON.stringify({
+        quantity: Number(transferReceiveQuantity), notes: transferReceiveNotes
+      }) });
+      notice = 'Delivery recorded for ' + updated.transfer_number + '. ' + updated.quantity_received + ' of ' + updated.quantity_dispatched + ' units received.';
+      receivingTransfer = null; transferReceiveNotes = '';
+      await loadStockTransfers(); await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -919,7 +970,7 @@
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
-      loadMemberships().then(loadPaymentConfig).then(refreshData).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
+      loadMemberships().then(loadPaymentConfig).then(refreshData).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
     return () => window.removeEventListener('online', onlineHandler);
   });
@@ -1080,11 +1131,55 @@
             <article class="panel"><div class="panel-heading"><div><h3>Your branches</h3><p>{branches.length} locations</p></div></div>{#if branches.length}<div class="branch-list">{#each branches as branch}<div class="branch-item"><span class="branch-icon">⌂</span><div><strong>{branch.name}</strong><small>{branch.code} · {branch.address || 'No address added'}</small></div><span class:inactive={!branch.is_active} class="status-pill">{branch.is_active ? 'Active' : 'Inactive'}</span></div>{/each}</div>{:else}<div class="empty-state small"><strong>No branches yet</strong><p>Add your first business location.</p></div>{/if}</article>
           </section>
         {:else if view === 'stock'}
-          <div class="page-heading"><div><span class="eyebrow">INVENTORY OPERATIONS</span><h1>Stock control</h1><p>Review quantities and record incoming stock.</p></div><button class="btn secondary" onclick={() => downloadCSV('stock')}>Export stock CSV ↓</button></div>
+          <div class="page-heading"><div><span class="eyebrow">INVENTORY OPERATIONS</span><h1>Stock control</h1><p>Receive, adjust and move stock between branches with a complete audit trail.</p></div><div class="page-actions"><button class="btn secondary" onclick={loadStockTransfers}>↻ Refresh transfers</button><button class="btn secondary" onclick={() => downloadCSV('stock')}>Export stock CSV ↓</button></div></div>
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Receive stock</h3><p>Incoming quantities are added to the stock ledger</p></div></div><form class="form-stack compact" onsubmit={receiveStock}><label>Branch<select bind:value={stockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={stockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity received<input type="number" min="1" step="1" bind:value={stockForm.quantity} required /></label><label>Note<input bind:value={stockForm.note} placeholder="Supplier delivery, purchase order…" /></label><button class="btn primary" disabled={busy || !branches.length || !products.length}>Record receipt <span>→</span></button></form></article>
             <article class="panel"><div class="panel-heading"><div><h3>Adjust stock</h3><p>Record damaged, missing or corrected quantities with a reason.</p></div></div><form class="form-stack compact" onsubmit={adjustStock}><label>Branch<select bind:value={adjustStockForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={adjustStockForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity change<input type="number" step="1" bind:value={adjustStockForm.quantity_change} required /></label><label>Reason<input bind:value={adjustStockForm.note} required placeholder="Damaged, missing, correction…" /></label><button class="btn secondary" disabled={busy || !branches.length || !products.length}>Record adjustment</button></form></article>
-            <article class="panel"><div class="panel-heading"><div><h3>Transfer between branches</h3><p>Move stock while preserving both branch movement histories.</p></div></div><form class="form-stack compact" onsubmit={transferStock}><label>From branch<select bind:value={transferForm.from_branch_id} required><option value="">Choose source</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label><label>To branch<select bind:value={transferForm.to_branch_id} required><option value="">Choose destination</option>{#each branches as branch}<option value={branch.id} disabled={String(branch.id) === String(transferForm.from_branch_id)}>{branch.name}</option>{/each}</select></label><label>Product<select bind:value={transferForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label><label>Quantity<input type="number" min="1" step="1" bind:value={transferForm.quantity} required /></label><label>Note (optional)<input bind:value={transferForm.note} placeholder="Transfer reference" /></label><button class="btn secondary" disabled={busy || !branches.length || !products.length || !transferForm.from_branch_id || !transferForm.to_branch_id || transferForm.from_branch_id === transferForm.to_branch_id}>Transfer stock</button></form></article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Request branch transfer</h3><p>Start a controlled request. Stock moves only after approval and dispatch.</p></div></div>
+              <form class="form-stack compact" onsubmit={createStockTransfer}>
+                <label>From branch<select bind:value={transferForm.from_branch_id} required><option value="">Choose source</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                <label>To branch<select bind:value={transferForm.to_branch_id} required><option value="">Choose destination</option>{#each branches as branch}<option value={branch.id} disabled={String(branch.id) === String(transferForm.from_branch_id)}>{branch.name}</option>{/each}</select></label>
+                <label>Product<select bind:value={transferForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
+                <label>Quantity requested<input type="number" min="1" max="10000000" step="1" bind:value={transferForm.quantity} required /></label>
+                {#if transferForm.from_branch_id && transferForm.product_id}<p class="stock-availability">Available at source: <strong>{transferAvailableStock}</strong> units. Availability is checked again when dispatching.</p>{/if}
+                <label>Reason / note (optional)<input bind:value={transferForm.notes} maxlength="500" placeholder="Branch replenishment, urgent stock…" /></label>
+                <button class="btn primary" disabled={busy || !branches.length || !products.length || !transferForm.from_branch_id || !transferForm.to_branch_id || transferForm.from_branch_id === transferForm.to_branch_id || Number(transferForm.quantity) < 1}>Create transfer request →</button>
+              </form>
+            </article>
+            <article class="panel transfer-history-panel">
+              <div class="panel-heading"><div><h3>Transfer history</h3><p>{filteredStockTransfers.length} shown · Requests, dispatches and branch receipts.</p></div><button class="text-button" onclick={loadStockTransfers}>Refresh</button></div>
+              <div class="transfer-filters"><input aria-label="Search transfers" bind:value={transferSearch} placeholder="Search transfer, branch, product or SKU" /><select aria-label="Filter transfers by status" bind:value={transferStatusFilter}><option value="all">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="in_transit">In transit</option><option value="partially_received">Partially received</option><option value="received">Received</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option></select></div>
+              {#if receivingTransfer}
+                <form class="receive-transfer-box form-stack compact" onsubmit={receiveStockTransfer}>
+                  <div class="panel-heading"><div><h3>Confirm delivery · {receivingTransfer.transfer_number}</h3><p>{receivingTransfer.product_name} · {receivingTransfer.from_branch_name} to {receivingTransfer.to_branch_name}</p></div><button type="button" class="text-button" onclick={() => receivingTransfer = null}>Close</button></div>
+                  <p class="stock-availability">Outstanding: <strong>{receivingTransfer.quantity_dispatched - receivingTransfer.quantity_received}</strong> units</p>
+                  <label>Quantity physically received<input type="number" min="1" max={receivingTransfer.quantity_dispatched - receivingTransfer.quantity_received} step="1" bind:value={transferReceiveQuantity} required /></label>
+                  <label>Delivery note (optional)<input bind:value={transferReceiveNotes} maxlength="500" placeholder="Condition, delivery note or discrepancy" /></label>
+                  <button class="btn primary" disabled={busy || Number(transferReceiveQuantity) < 1 || Number(transferReceiveQuantity) > receivingTransfer.quantity_dispatched - receivingTransfer.quantity_received}>Confirm received quantity →</button>
+                </form>
+              {/if}
+              {#if filteredStockTransfers.length}
+                <div class="table-wrap"><table><thead><tr><th>Transfer</th><th>Route / item</th><th class="right">Requested</th><th class="right">Received</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                  {#each filteredStockTransfers as item}
+                    <tr>
+                      <td class="strong">{item.transfer_number}<small class="sub-cell">{dateLabel(item.created_at)}</small></td>
+                      <td>{item.from_branch_name} → {item.to_branch_name}<small class="sub-cell">{item.product_name} · {item.sku}</small></td>
+                      <td class="right">{item.quantity_requested}</td><td class="right">{item.quantity_received}/{item.quantity_dispatched || 0}</td>
+                      <td><span class:warning={item.status === 'requested' || item.status === 'approved' || item.status === 'in_transit' || item.status === 'partially_received'} class:muted-status={item.status === 'rejected' || item.status === 'cancelled'} class="status-pill">{item.status.replace('_',' ')}</span></td>
+                      <td><div class="table-actions">
+                        {#if user?.role === 'owner' || user?.role === 'manager'}
+                          {#if item.status === 'requested'}<button class="text-button" disabled={busy} onclick={() => stockTransferAction(item.id,'approve')}>Approve</button><button class="text-button danger-text" disabled={busy} onclick={() => stockTransferAction(item.id,'reject')}>Reject</button>
+                          {:else if item.status === 'approved'}<button class="text-button" disabled={busy} onclick={() => stockTransferAction(item.id,'dispatch')}>Dispatch</button>
+                          {:else if item.status === 'in_transit' || item.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => beginReceiveStockTransfer(item)}>Receive</button>{/if}
+                          {#if item.status === 'requested'}<button class="text-button danger-text" disabled={busy} onclick={() => stockTransferAction(item.id,'cancel')}>Cancel</button>{/if}
+                        {:else if item.status === 'in_transit' || item.status === 'partially_received'}<span class="muted">Awaiting manager receipt</span>{:else}—{/if}
+                      </div></td>
+                    </tr>
+                  {/each}
+                </tbody></table></div>
+              {:else}<div class="empty-state small"><strong>{stockTransfers.length ? 'No matching transfers' : 'No transfers yet'}</strong><p>{stockTransfers.length ? 'Try another search or status.' : 'Create a transfer request when one branch needs stock from another.'}</p></div>{/if}
+            </article>
             <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
           </section>
         {:else if view === 'purchasing'}
