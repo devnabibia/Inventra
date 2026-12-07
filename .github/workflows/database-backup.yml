@@ -1,0 +1,58 @@
+name: Daily encrypted database backup
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: touchin-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: PostgreSQL backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate backup secrets
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$DATABASE_URL" || { echo "Missing DATABASE_URL repository secret"; exit 1; }
+          test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing BACKUP_ENCRYPTION_KEY repository secret"; exit 1; }
+
+      - name: Create encrypted PostgreSQL dump
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client gnupg
+          umask 077
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" > "$RUNNER_TEMP/backup-passphrase"
+          pg_dump --no-owner --no-acl "$DATABASE_URL" |
+            gzip -9 |
+            gpg --batch --yes --symmetric --cipher-algo AES256 \
+              --passphrase-file "$RUNNER_TEMP/backup-passphrase" \
+              --output "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg"
+          test -s "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg"
+          rm -f "$RUNNER_TEMP/backup-passphrase"
+
+      - name: Store encrypted backup for 30 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: touchin-db-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/touchin-postgres.dump.gz.gpg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary dump
+        if: always()
+        run: rm -f "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg" "$RUNNER_TEMP/backup-passphrase"
