@@ -97,6 +97,18 @@ CREATE TABLE IF NOT EXISTS sale_payments (
  amount_cents INTEGER NOT NULL CHECK(amount_cents > 0), reference TEXT, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments(tenant_id,sale_id);
+CREATE TABLE IF NOT EXISTS payment_intents (
+ id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL,
+ provider TEXT NOT NULL CHECK(provider IN ('mpesa','card')),
+ amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+ status TEXT NOT NULL CHECK(status IN ('pending','paid','failed')),
+ phone TEXT, provider_request_id TEXT, provider_reference TEXT, checkout_url TEXT,
+ sale_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_provider_request
+ ON payment_intents(provider,provider_request_id) WHERE provider_request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_provider_reference
+ ON payment_intents(provider,provider_reference) WHERE provider_reference IS NOT NULL;
 `
 
 func openDB(path string) (*sql.DB, error) {
