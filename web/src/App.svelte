@@ -8,15 +8,16 @@
   const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 
   let token = localStorage.getItem('touchin_token') || '';
-  let user = JSON.parse(localStorage.getItem('touchin_user') || 'null');
+  let user = (() => { try { return JSON.parse(localStorage.getItem('touchin_user') || 'null'); } catch { localStorage.removeItem('touchin_user'); return null; } })();
   let authMode = 'login';
   let authForm = { email: '', password: '', business_name: '', full_name: '' };
+  let authConfirmPassword = '';
   let loading = false;
   let busy = false;
   let error = '';
   let notice = '';
-  // Start cashiers at the checkout screen; the business overview remains available in navigation.
-  let view = 'pos';
+  // The overview is the landing page; checkout remains a focused workspace.
+  let view = 'overview';
   let branches = [];
   let products = [];
   let suppliers = [];
@@ -103,8 +104,8 @@
   });
 
   const nav = [
-    { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'overview', label: 'Overview', icon: '◫' },
+    { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'products', label: 'Products', icon: '▦' },
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
@@ -113,11 +114,11 @@
     { id: 'finance', label: 'Finance', icon: '◈' },
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
-    { id: 'reports', label: 'Reports', icon: '▥' },
     { id: 'team', label: 'Team', icon: '♙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
-    { id: 'sessions', label: 'Sessions', icon: '⌁' }
+    { id: 'sessions', label: 'Sessions', icon: '⌁' },
+    { id: 'reports', label: 'Reports', icon: '▥' }
   ];
 
   async function downloadCSV(resource) {
@@ -177,7 +178,7 @@
       token = result.token; user = result.user;
       localStorage.setItem('touchin_token', token);
       localStorage.setItem('touchin_user', JSON.stringify(user));
-      view = 'pos';
+      view = 'overview';
       posCart = []; posShift = null; lastReceipt = null;
       activeCustomer = null; customerSales = []; customers = [];
       returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
@@ -293,17 +294,27 @@
 
   async function submitAuth(event) {
     event.preventDefault();
-    busy = true; error = '';
+    error = '';
+    const email = authForm.email.trim().toLowerCase();
+    if (authMode === 'register') {
+      if (!authForm.business_name.trim() || !authForm.full_name.trim()) { error = 'Enter your business name and full name.'; return; }
+      if (authForm.password.length < 10 || authForm.password.length > 128) { error = 'Use a password between 10 and 128 characters.'; return; }
+      if (authForm.password !== authConfirmPassword) { error = 'Your passwords do not match.'; return; }
+    }
+    busy = true;
     try {
       const path = authMode === 'register' ? '/auth/register' : '/auth/login';
-      const credentials = authMode === 'register' ? authForm : { email: authForm.email, password: authForm.password };
+      const credentials = authMode === 'register'
+        ? { business_name: authForm.business_name.trim(), full_name: authForm.full_name.trim(), email, password: authForm.password }
+        : { email, password: authForm.password };
       const payload = await api(path, { method: 'POST', body: JSON.stringify(credentials) });
       token = payload.token;
       user = payload.user;
       localStorage.setItem('touchin_token', token);
       localStorage.setItem('touchin_user', JSON.stringify(user));
       authForm.password = '';
-      view = 'pos';
+      authConfirmPassword = '';
+      view = 'overview';
       notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
       await loadMemberships();
       await loadPaymentConfig();
@@ -312,17 +323,24 @@
     finally { busy = false; }
   }
 
-  function logout(showNotice = true) {
+  async function logout() {
+    if (busy) return;
     const oldToken = token;
-    token = ''; user = null;
-    localStorage.removeItem('touchin_token');
-    localStorage.removeItem('touchin_user');
-    branches = []; products = []; stock = []; sales = []; customers = [];
-    suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
-    activeCustomer = null; customerSales = [];
-    returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
-    if (showNotice) notice = 'You have signed out.';
-    if (oldToken) fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` } }).catch(() => {});
+    busy = true;
+    try {
+      if (oldToken) await fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${oldToken}` }, keepalive: true });
+    } catch {
+      // Clear the local session even if the server cannot be reached; its token will expire naturally.
+    } finally {
+      token = ''; user = null; view = 'overview';
+      localStorage.removeItem('touchin_token'); localStorage.removeItem('touchin_user');
+      branches = []; products = []; stock = []; sales = []; customers = [];
+      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
+      activeCustomer = null; customerSales = []; memberships = [];
+      posCart = []; posShift = null; lastReceipt = null; pendingOfflineSales = [];
+      returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
+      busy = false;
+    }
   }
 
   async function createBranch(event) {
@@ -940,10 +958,13 @@
             <label>Your full name<input bind:value={authForm.full_name} required maxlength="100" placeholder="Full name" /></label>
           {/if}
           <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
-          <label>Password<input type="password" bind:value={authForm.password} required minlength="10" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
+          <label>Password<input type="password" bind:value={authForm.password} required minlength="10" maxlength="128" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
+          {#if authMode === 'register'}
+            <label>Confirm password<input type="password" bind:value={authConfirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter the same password again" /></label>
+          {/if}
           <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
         </form>
-        <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+        <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; authForm.password = ''; authConfirmPassword = ''; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
         <p class="security-note"><span>⌑</span> Secure sessions · Your business data stays separate</p>
       </div>
     </section>
@@ -951,7 +972,7 @@
 {:else}
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand sidebar-brand" href="#pos" onclick={() => view = 'pos'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
+      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
@@ -985,6 +1006,13 @@
             <article class="metric-card"><div class="metric-top"><span>Total products</span><span class="metric-icon violet">▦</span></div><strong>{products.length}</strong><small>Items in your catalogue</small></article>
             <article class="metric-card"><div class="metric-top"><span>Branches</span><span class="metric-icon blue">⌂</span></div><strong>{branches.length}</strong><small>Business locations</small></article>
             <article class="metric-card"><div class="metric-top"><span>Low-stock alerts</span><span class="metric-icon orange">!</span></div><strong>{lowStock.length}</strong><small>{lowStock.length ? 'Items need replenishment' : 'Stock levels look healthy'}</small></article>
+          </section>
+          <section class="pos-daily-summary" aria-label="Today's business summary">
+            <article><span>Sales today</span><strong>{money(posTodayRevenue)}</strong><small>{posTodaySales.length} completed orders</small></article>
+            <article><span>Cash received</span><strong>{money(posTodayCash)}</strong><small>Confirmed cash payments</small></article>
+            <article><span>M-Pesa received</span><strong>{money(posTodayMpesa)}</strong><small>Recorded M-Pesa payments</small></article>
+            <article><span>Expenses today</span><strong>{money(posTodayExpenses)}</strong><small>Recorded expenses</small></article>
+            <article class="pos-summary-net"><span>After expenses</span><strong>{money(posTodayNetBeforeStockCost)}</strong><small>Before cost of goods and refunds</small></article>
           </section>
           <div use:mountReactInsights={{
             todayRevenue: posTodayRevenue,
@@ -1109,13 +1137,6 @@
           </section>
         {:else if view === 'pos'}
           <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">{posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
-          <section class="pos-daily-summary" aria-label="Today's business summary">
-            <article><span>Sales today</span><strong>{money(posTodayRevenue)}</strong><small>{posTodaySales.length} completed orders</small></article>
-            <article><span>Cash received</span><strong>{money(posTodayCash)}</strong><small>Confirmed cash payments</small></article>
-            <article><span>M-Pesa received</span><strong>{money(posTodayMpesa)}</strong><small>Recorded M-Pesa payments</small></article>
-            <article><span>Expenses today</span><strong>{money(posTodayExpenses)}</strong><small>Recorded expenses</small></article>
-            <article class="pos-summary-net"><span>After expenses</span><strong>{money(posTodayNetBeforeStockCost)}</strong><small>Before cost of goods and refunds</small></article>
-          </section>
           {#if !posShift}
             <section class="panel shift-panel">
               <div><h3>Start selling</h3><p>Choose your branch and opening cash float.</p></div>
