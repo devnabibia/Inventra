@@ -7,7 +7,15 @@ import (
 	"time"
 )
 
-type stockTransferInput struct {\n\tFromBranchID int64 `json:"from_branch_id"`\n\tToBranchID int64 `json:"to_branch_id"`\n\tProductID int64 `json:"product_id"`\n\tQuantity int64 `json:"quantity"`\n\tNotes string `json:"notes"`\n}\n\ntype StockTransfer struct {
+type stockTransferInput struct {
+	FromBranchID int64 `json:"from_branch_id"`
+	ToBranchID int64 `json:"to_branch_id"`
+	ProductID int64 `json:"product_id"`
+	Quantity int64 `json:"quantity"`
+	Notes string `json:"notes"`
+}
+
+type StockTransfer struct {
 	ID                 int64   `json:"id"`
 	TransferNumber     string  `json:"transfer_number"`
 	FromBranchID       int64   `json:"from_branch_id"`
@@ -75,8 +83,6 @@ func (s *Server) createStockTransfer(w http.ResponseWriter,r *http.Request) erro
 		if _,err:=activeBranch(tx,in.FromBranchID,tenant);err!=nil{return err}
 		if _,err:=activeBranch(tx,in.ToBranchID,tenant);err!=nil{return err}
 		if _,err:=activeProduct(tx,in.ProductID,tenant);err!=nil{return err}
-		returnErr:=tx.QueryRow(`SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?`,tenant,in.FromBranchID,in.ProductID).Scan(new(int64))
-		if returnErr!=nil && returnErr!=sql.ErrNoRows{return returnErr}
 		return insertErrTransfer(tx,s.db.dialect,tenant,number,in,now,&id)
 	})
 	if err!=nil{return err}
