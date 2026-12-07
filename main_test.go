@@ -270,7 +270,7 @@ func TestHealthIncludesDatabaseReadinessAndSecurityHeaders(t *testing.T) {
 		resp.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("missing security headers: %#v", resp.Header)
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
