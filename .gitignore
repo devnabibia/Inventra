@@ -13,6 +13,9 @@ coverage.html
 /vendor/
 /bin/
 
+# Local staging harness data and logs
+.local-staging/
+
 # Local environment and editor files
 .env
 .env.*
