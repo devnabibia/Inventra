@@ -109,6 +109,22 @@ func ensureTenantFoundation(db *sql.DB) error {
 			unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents >= 0)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_po_items_order ON purchase_order_items(tenant_id,purchase_order_id)`,
+		`CREATE TABLE IF NOT EXISTS stock_transfers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			transfer_number TEXT NOT NULL,
+			from_branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+			to_branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+			product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+			quantity_requested INTEGER NOT NULL CHECK(quantity_requested > 0),
+			quantity_dispatched INTEGER NOT NULL DEFAULT 0 CHECK(quantity_dispatched >= 0),
+			quantity_received INTEGER NOT NULL DEFAULT 0 CHECK(quantity_received >= 0 AND quantity_received <= quantity_dispatched),
+			status TEXT NOT NULL DEFAULT 'requested' CHECK(status IN ('requested','approved','in_transit','partially_received','received','rejected','cancelled')),
+			notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+			approved_at TEXT, dispatched_at TEXT, completed_at TEXT,
+			UNIQUE(tenant_id,transfer_number), CHECK(from_branch_id <> to_branch_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_stock_transfers_tenant_date ON stock_transfers(tenant_id,created_at)`,
 		`CREATE TABLE IF NOT EXISTS stocktakes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
