@@ -322,3 +322,60 @@ func TestProductionRequiresPostgresURL(t *testing.T) {
 		t.Fatalf("development should allow SQLite: %v", err)
 	}
 }
+
+
+// Concurrent retries carrying the same idempotency key must create one sale only.
+func TestConcurrentSaleRetriesAreIdempotent(t *testing.T) {
+	c := newTestClient(t, "")
+	var b Branch
+	var p Product
+	c.expect(201, "POST", "/branches", m{"code": "IDEM", "name": "Idempotency"}, &b)
+	c.expect(201, "POST", "/products", m{"sku": "IDEM-1", "name": "Idempotent item", "unit_price": 12}, &p)
+	c.expect(201, "POST", "/stock/receive", m{"branch_id": b.ID, "product_id": p.ID, "quantity": 10}, nil)
+
+	payload, err := json.Marshal(m{"branch_id": b.ID, "items": []m{{"product_id": p.ID, "quantity": 1}}})
+	if err != nil { t.Fatal(err) }
+
+	const retries = 12
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	statuses := make(map[int]int)
+	saleIDs := make(map[int64]bool)
+	for i := 0; i < retries; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, err := http.NewRequest(http.MethodPost, c.base+"/sales", bytes.NewReader(payload))
+			if err != nil { t.Errorf("build request: %v", err); return }
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "checkout-retry-001")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil { t.Errorf("send retry: %v", err); return }
+			defer resp.Body.Close()
+			var sale Sale
+			if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK {
+				if err := json.NewDecoder(resp.Body).Decode(&sale); err != nil { t.Errorf("decode sale: %v", err); return }
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			statuses[resp.StatusCode]++
+			if sale.ID > 0 { saleIDs[sale.ID] = true }
+		}()
+	}
+	wg.Wait()
+
+	if len(saleIDs) != 1 {
+		t.Fatalf("concurrent retries created %d distinct sales, want exactly 1 (statuses: %v)", len(saleIDs), statuses)
+	}
+	if statuses[http.StatusCreated]+statuses[http.StatusOK] != retries {
+		t.Fatalf("some retries failed unexpectedly: %v", statuses)
+	}
+	var sales []Sale
+	c.expect(200, "GET", "/sales", nil, &sales)
+	if len(sales) != 1 { t.Fatalf("persisted sales = %d, want 1", len(sales)) }
+	var stock []StockOut
+	c.expect(200, "GET", "/stock", nil, &stock)
+	if len(stock) != 1 || stock[0].Quantity != 9 {
+		t.Fatalf("stock after retries = %+v, want one unit deducted", stock)
+	}
+}
