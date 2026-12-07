@@ -501,3 +501,19 @@ input:focus, select:focus, textarea:focus {
 @media(max-width:620px){.pos-daily-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pos-daily-summary article{padding:11px}.pos-daily-summary article>strong{font-size:16px}.pos-checkout .btn.primary.full{min-height:52px}}
 
 .pos-stock-alert{width:100%;font:inherit;text-align:left;cursor:pointer}.pos-stock-alert:hover{border-color:#e9c979;background:#fff4d9}.pos-stock-alert:focus-visible{outline:3px solid #315efb55;outline-offset:2px}
+
+
+/* Purchasing workspace */
+.purchase-lines-heading{display:flex;align-items:center;justify-content:space-between;margin:3px 0 -3px;color:#344258;font-size:11px}
+.purchase-line{display:grid;gap:10px;padding:12px;border:1px solid #edf0f5;border-radius:9px;background:#fbfcfe}
+.purchase-line .field-row{margin:0}
+.purchase-filters{display:grid;grid-template-columns:minmax(220px,1fr) minmax(170px,220px);gap:10px;margin:0 0 16px}
+.purchase-filters input,.purchase-filters select{height:40px;font-size:11px}
+.purchase-metrics{margin:16px 0}
+.purchase-metrics .metric-card{min-height:112px}
+.purchase-metrics .metric-card>strong{font-size:22px;overflow-wrap:anywhere}
+.receive-panel{padding:16px;margin:0 0 18px;border:1px solid #dce5ff;border-radius:11px;background:#f9faff}
+.receive-panel .panel-heading{margin-bottom:12px}
+.receive-quantity{width:112px;height:36px;text-align:right}
+.receive-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+@media(max-width:760px){.purchase-filters{grid-template-columns:1fr}.receive-actions{align-items:stretch;flex-direction:column}.receive-actions .btn{width:100%}.purchase-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
