@@ -14,9 +14,23 @@ concurrency:
 
 jobs:
   backup:
-    name: PostgreSQL backup
+    name: PostgreSQL backup and restore verification
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: restore_test
+          POSTGRES_PASSWORD: restore_test_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U restore_test -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Validate backup secrets
         env:
@@ -43,7 +57,26 @@ jobs:
               --passphrase-file "$RUNNER_TEMP/backup-passphrase" \
               --output "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg"
           test -s "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg"
-          rm -f "$RUNNER_TEMP/backup-passphrase"
+
+      - name: Restore encrypted backup into disposable PostgreSQL and verify tables
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          PGPASSWORD: restore_test_password
+        run: |
+          set -euo pipefail
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" > "$RUNNER_TEMP/backup-passphrase"
+          createdb --host 127.0.0.1 --username restore_test touchin_restore_test
+          gpg --batch --quiet --decrypt \
+            --passphrase-file "$RUNNER_TEMP/backup-passphrase" \
+            "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg" |
+            gunzip -c |
+            psql --set ON_ERROR_STOP=1 --host 127.0.0.1 \
+              --username restore_test --dbname touchin_restore_test
+          table_count=$(psql --tuples-only --no-align --host 127.0.0.1 \
+            --username restore_test --dbname touchin_restore_test \
+            --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")
+          test "$table_count" -gt 0
+          echo "Restore verification passed: $table_count public tables restored."
 
       - name: Store encrypted backup for 30 days
         uses: actions/upload-artifact@v4
@@ -53,6 +86,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Clean up temporary dump
+      - name: Clean up temporary dump and passphrase
         if: always()
         run: rm -f "$RUNNER_TEMP/touchin-postgres.dump.gz.gpg" "$RUNNER_TEMP/backup-passphrase"
