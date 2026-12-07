@@ -14,13 +14,19 @@ $previous = @{
     DATABASE_URL = $env:DATABASE_URL
     DB_PATH = $env:DB_PATH
     ADDR = $env:ADDR
+    INVENTRA_BASE_URL = $env:INVENTRA_BASE_URL
+    INVENTRA_TOKEN = $env:INVENTRA_TOKEN
+    TARGET_VUS = $env:TARGET_VUS
 }
 $apiProcess = $null
 $stdout = Join-Path $workDir "api.stdout.log"
 $stderr = Join-Path $workDir "api.stderr.log"
 
 try {
-    # This harness is deliberately local-only and uses its own disposable test database.
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) { throw "Go is not installed or not on PATH." }
+    if (-not (Get-Command k6 -ErrorAction SilentlyContinue)) { throw "k6 is not installed or not on PATH." }
+
+    # This harness is deliberately local-only and uses its own isolated test database.
     $env:APP_ENV = "development"
     $env:API_KEY = ""
     $env:DATABASE_URL = ""
@@ -95,10 +101,6 @@ try {
         $null = Invoke-RestMethod -Uri "$base$path" -Headers $headers
     }
 
-    if (-not (Get-Command k6 -ErrorAction SilentlyContinue)) {
-        throw "k6 is not installed. Install k6, then rerun this script."
-    }
-
     $env:INVENTRA_BASE_URL = $base
     $env:INVENTRA_TOKEN = $token
     $env:TARGET_VUS = "$TargetVUs"
@@ -120,11 +122,13 @@ finally {
         Wait-Process -Id $apiProcess.Id -ErrorAction SilentlyContinue
     }
     foreach ($key in $previous.Keys) {
-        Set-Item -Path "Env:$key" -Value $previous[$key]
+        if ($null -eq $previous[$key]) {
+            Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue
+        }
+        else {
+            Set-Item -Path "Env:$key" -Value $previous[$key]
+        }
     }
-    Remove-Item Env:INVENTRA_BASE_URL -ErrorAction SilentlyContinue
-    Remove-Item Env:INVENTRA_TOKEN -ErrorAction SilentlyContinue
-    Remove-Item Env:TARGET_VUS -ErrorAction SilentlyContinue
 }
 
 Write-Host "Local staging run completed. Database and API logs remain in .local-staging for inspection."
