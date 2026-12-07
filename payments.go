@@ -48,6 +48,39 @@ type paymentIntent struct {
 	CreatedAt string `json:"created_at"`
 }
 
+func markPaymentIntentFailed(s *Server, id string, tenantID int64) {
+	_, _ = s.db.Exec(`UPDATE payment_intents SET status='failed',updated_at=? WHERE id=? AND tenant_id=? AND status='pending'`, ts(time.Now()), id, tenantID)
+}
+
+func mpesaMetadataString(value any) string {
+	switch v := value.(type) {
+	case float64:
+		return strconv.FormatInt(int64(v), 10)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case json.Number:
+		return v.String()
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func normalizeKenyanPhone(raw string) string {
+	phone := strings.TrimSpace(strings.ReplaceAll(raw, " ", ""))
+	phone = strings.TrimPrefix(phone, "+")
+	if strings.HasPrefix(phone, "0") && len(phone) == 10 {
+		phone = "254" + phone[1:]
+	}
+	if len(phone) != 12 || !(strings.HasPrefix(phone, "2547") || strings.HasPrefix(phone, "2541")) {
+		return ""
+	}
+	return phone
+}
+
+func mpesaCallbackAccepted(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusOK, map[string]string{"ResultCode": "0", "ResultDesc": "Accepted"})
+}
+
 func newPaymentID() (string,error) {
 	b:=make([]byte,16)
 	if _,err:=rand.Read(b);err!=nil{return "",err}
@@ -69,16 +102,19 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	if err:=decode(w,r,&in);err!=nil{return err}
 	if !validMoney(in.Amount)||toCents(in.Amount)<=0{return errf(http.StatusUnprocessableEntity,"amount must be greater than zero")}
 	if toCents(in.Amount)%100 != 0 { return errf(http.StatusUnprocessableEntity,"M-Pesa STK Push only accepts whole KES amounts") }
-	phone:=strings.TrimSpace(in.Phone)
-	if strings.HasPrefix(phone,"0"){phone="254"+phone[1:]}
-	phone=strings.TrimPrefix(phone,"+")
-	if len(phone)!=12||!(strings.HasPrefix(phone,"2547")||strings.HasPrefix(phone,"2541")) {return errf(http.StatusUnprocessableEntity,"phone must be a Kenyan mobile number, e.g. 2547XXXXXXXX")}
+	phone := normalizeKenyanPhone(in.Phone)
+	if phone == "" { return errf(http.StatusUnprocessableEntity, "phone must be a Kenyan mobile number, e.g. 07XXXXXXXX or 2547XXXXXXXX") }
 	key,secret,shortcode,passkey:=os.Getenv("MPESA_CONSUMER_KEY"),os.Getenv("MPESA_CONSUMER_SECRET"),os.Getenv("MPESA_SHORTCODE"),os.Getenv("MPESA_PASSKEY")
 	callbackBase,callbackToken:=strings.TrimRight(os.Getenv("MPESA_CALLBACK_BASE_URL"),"/"),os.Getenv("MPESA_CALLBACK_TOKEN")
-	if key==""||secret==""||shortcode==""||passkey==""||callbackBase==""||callbackToken=="" {return errf(http.StatusServiceUnavailable,"M-Pesa is not configured. Set Daraja credentials and callback URL in the backend environment.")}
+	if key==""||secret==""||shortcode==""||passkey==""||callbackBase==""||len(callbackToken)<32 {return errf(http.StatusServiceUnavailable,"M-Pesa is not configured. Set Daraja credentials, an HTTPS callback URL and a callback token of at least 32 characters in the backend environment.")}
 	if !strings.HasPrefix(callbackBase,"https://"){return errf(http.StatusServiceUnavailable,"MPESA_CALLBACK_BASE_URL must use HTTPS")}
 	base:="https://sandbox.safaricom.co.ke"
 	if strings.EqualFold(os.Getenv("MPESA_ENV"),"production"){base="https://api.safaricom.co.ke"}
+	transactionType := strings.TrimSpace(os.Getenv("MPESA_TRANSACTION_TYPE"))
+	if transactionType == "" { transactionType = "CustomerPayBillOnline" }
+	if transactionType != "CustomerPayBillOnline" && transactionType != "CustomerBuyGoodsOnline" {
+		return errf(http.StatusServiceUnavailable, "MPESA_TRANSACTION_TYPE must be CustomerPayBillOnline or CustomerBuyGoodsOnline")
+	}
 	req,err:=http.NewRequestWithContext(r.Context(),http.MethodGet,base+"/oauth/v1/generate?grant_type=client_credentials",nil);if err!=nil{return err}
 	req.SetBasicAuth(key,secret)
 	client:=&http.Client{Timeout:15*time.Second}
@@ -93,16 +129,23 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 	stamp:=now.Format("20060102150405")
 	password:=base64.StdEncoding.EncodeToString([]byte(shortcode+passkey+stamp))
 	callback:=callbackBase+"/payments/mpesa/callback/"+url.PathEscape(callbackToken)
-	description:=strings.TrimSpace(in.Description);if description==""{description="Inventra checkout"}
+	description:=strings.TrimSpace(in.Description);if description==""{description="POS checkout"};if len(description)>13{description=description[:13]}
 	account:=strings.TrimSpace(in.Reference);if account==""{account="INV-"+id[:12]};if len(account)>12{account=account[:12]}
-	payload:=map[string]any{"BusinessShortCode":shortcode,"Password":password,"Timestamp":stamp,"TransactionType":"CustomerPayBillOnline","Amount":int64(toCents(in.Amount)/100),"PartyA":phone,"PartyB":shortcode,"PhoneNumber":phone,"CallBackURL":callback,"AccountReference":account,"TransactionDesc":description}
+	payload:=map[string]any{"BusinessShortCode":shortcode,"Password":password,"Timestamp":stamp,"TransactionType":transactionType,"Amount":int64(toCents(in.Amount)/100),"PartyA":phone,"PartyB":shortcode,"PhoneNumber":phone,"CallBackURL":callback,"AccountReference":account,"TransactionDesc":description}
 	body,_:=json.Marshal(payload)
-	stkReq,_:=http.NewRequestWithContext(r.Context(),http.MethodPost,base+"/mpesa/stkpush/v1/processrequest",bytes.NewReader(body))
+	stkReq,err:=http.NewRequestWithContext(r.Context(),http.MethodPost,base+"/mpesa/stkpush/v1/processrequest",bytes.NewReader(body))
+	if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err }
 	stkReq.Header.Set("Authorization","Bearer "+token.AccessToken);stkReq.Header.Set("Content-Type","application/json")
-	stkResp,err:=client.Do(stkReq);if err!=nil{return err};defer stkResp.Body.Close()
+	stkResp,err:=client.Do(stkReq);if err!=nil { markPaymentIntentFailed(s,id,tenantIDFromRequest(r)); return err };defer stkResp.Body.Close()
 	var result struct{MerchantRequestID string `json:"MerchantRequestID"`;CheckoutRequestID string `json:"CheckoutRequestID"`;ResponseCode string `json:"ResponseCode"`;ResponseDescription string `json:"ResponseDescription"`}
-	if err=json.NewDecoder(stkResp.Body).Decode(&result);err!=nil{return errf(http.StatusBadGateway,"invalid Safaricom STK response")}
-	if stkResp.StatusCode<200||stkResp.StatusCode>=300||result.ResponseCode!="0"{return errf(http.StatusBadGateway,"M-Pesa STK request failed: %s",result.ResponseDescription)}
+	if err=json.NewDecoder(stkResp.Body).Decode(&result);err!=nil{
+		markPaymentIntentFailed(s,id,tenantIDFromRequest(r))
+		return errf(http.StatusBadGateway,"invalid Safaricom STK response")
+	}
+	if stkResp.StatusCode<200||stkResp.StatusCode>=300||result.ResponseCode!="0"||result.CheckoutRequestID==""{
+		markPaymentIntentFailed(s,id,tenantIDFromRequest(r))
+		return errf(http.StatusBadGateway,"M-Pesa STK request failed: %s",result.ResponseDescription)
+	}
 	_,err=s.db.Exec(`UPDATE payment_intents SET provider_request_id=?,updated_at=? WHERE id=? AND tenant_id=?`,result.CheckoutRequestID,ts(now),id,tenantIDFromRequest(r))
 	if err!=nil{return err}
 	return writeJSON(w,http.StatusAccepted,map[string]any{"id":id,"provider":"mpesa","status":"pending","checkout_request_id":result.CheckoutRequestID,"message":result.ResponseDescription})
@@ -110,34 +153,41 @@ func (s *Server) startMpesaSTK(w http.ResponseWriter,r *http.Request) error {
 
 func (s *Server) mpesaCallback(w http.ResponseWriter,r *http.Request) error {
 	expected:=os.Getenv("MPESA_CALLBACK_TOKEN")
-	if expected==""||!hmac.Equal([]byte(r.PathValue("token")),[]byte(expected)){return errf(http.StatusNotFound,"not found")}
+	if len(expected)<32||!hmac.Equal([]byte(r.PathValue("token")),[]byte(expected)){return errf(http.StatusNotFound,"not found")}
 	var payload struct{Body struct{Callback struct{CheckoutRequestID string `json:"CheckoutRequestID"`;ResultCode int `json:"ResultCode"`;ResultDesc string `json:"ResultDesc"`;Metadata struct{Items []struct{Name string `json:"Name"`;Value any `json:"Value"`} `json:"Item"`} `json:"CallbackMetadata"`} `json:"stkCallback"`} `json:"Body"`}
 	if err:=json.NewDecoder(io.LimitReader(r.Body,1<<20)).Decode(&payload);err!=nil{return errf(http.StatusBadRequest,"invalid callback payload")}
 	cb:=payload.Body.Callback
-	var receipt string
+	if strings.TrimSpace(cb.CheckoutRequestID)=="" { return errf(http.StatusBadRequest,"missing checkout request ID") }
+	var receipt,phone string
 	var paidAmount int64
 	for _,item:=range cb.Metadata.Items{
-		switch item.Name{case "MpesaReceiptNumber":receipt=fmt.Sprint(item.Value);case "Amount":f,_:=strconv.ParseFloat(fmt.Sprint(item.Value),64);paidAmount=toCents(f)}
-	}
-	status:="failed";if cb.ResultCode==0{status="paid"}
-	res,err:=s.db.Exec(`UPDATE payment_intents SET status=?,provider_reference=?,updated_at=?
-		WHERE provider='mpesa' AND provider_request_id=? AND status='pending' AND (?='failed' OR amount_cents=?)`,status,nz(receipt),ts(time.Now()),cb.CheckoutRequestID,status,paidAmount)
-	if err!=nil{return err}
-	n,_:=res.RowsAffected()
-	if n==0 {
-		// Safaricom may retry a callback after a timeout. A matching terminal
-		// result is safe to acknowledge; a conflicting replay is not.
-		var currentStatus,currentReference string
-		var currentAmount int64
-		lookupErr:=s.db.QueryRow(`SELECT status,provider_reference,amount_cents FROM payment_intents
-			WHERE provider='mpesa' AND provider_request_id=?`,cb.CheckoutRequestID).Scan(&currentStatus,&currentReference,&currentAmount)
-		sameResult:=lookupErr==nil && currentStatus==status
-		if status=="paid" {
-			sameResult=sameResult && currentAmount==paidAmount && currentReference==nz(receipt)
+		switch item.Name{
+		case "MpesaReceiptNumber": receipt=mpesaMetadataString(item.Value)
+		case "Amount": amount,_:=strconv.ParseFloat(mpesaMetadataString(item.Value),64);if validMoney(amount){paidAmount=toCents(amount)}
+		case "PhoneNumber": phone=normalizeKenyanPhone(mpesaMetadataString(item.Value))
 		}
-		if !sameResult { return errf(http.StatusNotFound,"payment request not found or callback did not match amount") }
 	}
-	return writeJSON(w,http.StatusOK,map[string]string{"ResultCode":"0","ResultDesc":"Accepted"})
+	var intentStatus,storedReceipt,storedPhone string
+	var expectedAmount int64
+	err:=s.db.QueryRow(`SELECT status,COALESCE(provider_reference,''),COALESCE(phone,''),amount_cents
+		FROM payment_intents WHERE provider='mpesa' AND provider_request_id=?`,cb.CheckoutRequestID).
+		Scan(&intentStatus,&storedReceipt,&storedPhone,&expectedAmount)
+	if errors.Is(err,sql.ErrNoRows) { return mpesaCallbackAccepted(w) }
+	if err!=nil{return err}
+	if intentStatus!="pending" { return mpesaCallbackAccepted(w) }
+	if cb.ResultCode==0 {
+		if receipt==""||paidAmount!=expectedAmount||phone==""||phone!=normalizeKenyanPhone(storedPhone) {
+			return mpesaCallbackAccepted(w)
+		}
+		res,err:=s.db.Exec(`UPDATE payment_intents SET status='paid',provider_reference=?,updated_at=?
+			WHERE provider='mpesa' AND provider_request_id=? AND status='pending' AND amount_cents=? AND phone=?`,
+			receipt,ts(time.Now()),cb.CheckoutRequestID,expectedAmount,phone)
+		if err!=nil{return err};n,_:=res.RowsAffected();if n!=1{return mpesaCallbackAccepted(w)}
+	} else {
+		if _,err:=s.db.Exec(`UPDATE payment_intents SET status='failed',updated_at=?
+			WHERE provider='mpesa' AND provider_request_id=? AND status='pending'`,ts(time.Now()),cb.CheckoutRequestID);err!=nil{return err}
+	}
+	return mpesaCallbackAccepted(w)
 }
 
 func (s *Server) startCardCheckout(w http.ResponseWriter,r *http.Request) error {
@@ -200,6 +250,10 @@ func (s *Server) stripeWebhook(w http.ResponseWriter,r *http.Request) error {
 				event.Data.Object.ClientReferenceID,event.Data.Object.ID,event.Data.Object.AmountTotal).Scan(&status)
 			if lookupErr!=nil || status!="paid" { return errf(http.StatusConflict,"Stripe payment does not match a pending payment intent") }
 		}
+	}
+	if event.Type=="checkout.session.expired"||event.Type=="checkout.session.async_payment_failed" {
+		_,err=s.db.Exec(`UPDATE payment_intents SET status='failed',updated_at=? WHERE id=? AND provider='card' AND provider_request_id=? AND status='pending'`,ts(time.Now()),event.Data.Object.ClientReferenceID,event.Data.Object.ID)
+		if err!=nil{return err}
 	}
 	return writeJSON(w,http.StatusOK,map[string]string{"received":"true"})
 }
