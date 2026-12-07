@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-type StockTransfer struct {
+type stockTransferInput struct {\n\tFromBranchID int64 `json:"from_branch_id"`\n\tToBranchID int64 `json:"to_branch_id"`\n\tProductID int64 `json:"product_id"`\n\tQuantity int64 `json:"quantity"`\n\tNotes string `json:"notes"`\n}\n\ntype StockTransfer struct {
 	ID                 int64   `json:"id"`
 	TransferNumber     string  `json:"transfer_number"`
 	FromBranchID       int64   `json:"from_branch_id"`
@@ -65,7 +65,7 @@ func (s *Server) listStockTransfers(w http.ResponseWriter,r *http.Request) error
 }
 
 func (s *Server) createStockTransfer(w http.ResponseWriter,r *http.Request) error {
-	var in struct{FromBranchID int64 `json:"from_branch_id"`;ToBranchID int64 `json:"to_branch_id"`;ProductID int64 `json:"product_id"`;Quantity int64 `json:"quantity"`;Notes string `json:"notes"`}
+	var in stockTransferInput
 	if err:=decode(w,r,&in);err!=nil{return err}
 	if in.Quantity<=0{return errf(422,"quantity must be greater than zero")}
 	if in.FromBranchID==in.ToBranchID{return errf(422,"source and destination branches must differ")}
@@ -84,7 +84,7 @@ func (s *Server) createStockTransfer(w http.ResponseWriter,r *http.Request) erro
 	return writeJSON(w,http.StatusCreated,item)
 }
 
-func insertErrTransfer(tx dbtx,dialect string,tenant int64,number string,in struct{FromBranchID int64 `json:"from_branch_id"`;ToBranchID int64 `json:"to_branch_id"`;ProductID int64 `json:"product_id"`;Quantity int64 `json:"quantity"`;Notes string `json:"notes"`},now string,id *int64) error {
+func insertErrTransfer(tx dbtx,dialect string,tenant int64,number string,in stockTransferInput,now string,id *int64) error {
 	var err error
 	*id,err=insertID(tx,dialect,`INSERT INTO stock_transfers(tenant_id,transfer_number,from_branch_id,to_branch_id,product_id,quantity_requested,status,notes,created_at,updated_at)
 	 VALUES(?,?,?,?,?,?,'requested',?,?,?)`,tenant,number,in.FromBranchID,in.ToBranchID,in.ProductID,in.Quantity,nz(in.Notes),now,now)
@@ -104,7 +104,7 @@ func (s *Server) updateStockTransferStatus(w http.ResponseWriter,r *http.Request
 		var result sql.Result
 		switch action {
 		case "approve","reject","cancel":
-			if status!="requested"{return errf(409,"only requested transfers can be %sd",action)}
+			if status!="requested"{return errf(409,"only requested transfers can be %s",map[string]string{"approve":"approved","reject":"rejected","cancel":"cancelled"}[action])}
 			next:=map[string]string{"approve":"approved","reject":"rejected","cancel":"cancelled"}[action]
 			if action=="approve"{result,err=tx.Exec(`UPDATE stock_transfers SET status=?,approved_at=?,updated_at=? WHERE id=? AND tenant_id=? AND status='requested'`,next,now,now,id,tenant)}else{result,err=tx.Exec(`UPDATE stock_transfers SET status=?,updated_at=? WHERE id=? AND tenant_id=? AND status='requested'`,next,now,id,tenant)}
 		case "dispatch":
