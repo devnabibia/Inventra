@@ -15,7 +15,8 @@
   let busy = false;
   let error = '';
   let notice = '';
-  let view = 'overview';
+  // Start cashiers at the checkout screen; the business overview remains available in navigation.
+  let view = 'pos';
   let branches = [];
   let products = [];
   let suppliers = [];
@@ -99,6 +100,7 @@
   });
 
   const nav = [
+    { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'overview', label: 'Overview', icon: '◫' },
     { id: 'products', label: 'Products', icon: '▦' },
     { id: 'branches', label: 'Branches', icon: '⌂' },
@@ -107,7 +109,6 @@
     { id: 'customers', label: 'Customers', icon: '♙' },
     { id: 'finance', label: 'Finance', icon: '◈' },
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
-    { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'reports', label: 'Reports', icon: '▥' },
     { id: 'team', label: 'Team', icon: '♙' },
@@ -165,7 +166,7 @@
       token = result.token; user = result.user;
       localStorage.setItem('touchin_token', token);
       localStorage.setItem('touchin_user', JSON.stringify(user));
-      view = 'overview';
+      view = 'pos';
       posCart = []; posShift = null; lastReceipt = null;
       activeCustomer = null; customerSales = []; customers = [];
       returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
@@ -291,6 +292,7 @@
       localStorage.setItem('touchin_token', token);
       localStorage.setItem('touchin_user', JSON.stringify(user));
       authForm.password = '';
+      view = 'pos';
       notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
       await loadMemberships();
       await loadPaymentConfig();
@@ -936,7 +938,7 @@
 {:else}
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
+      <a class="brand sidebar-brand" href="#pos" onclick={() => view = 'pos'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
