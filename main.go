@@ -180,9 +180,18 @@ func (s *Server) routes() http.Handler {
 			})
 			return
 		}
+		stats := s.db.Stats()
 		_ = writeJSON(w, http.StatusOK, map[string]any{
 			"status": "ok", "database": "ok",
 			"database_latency_ms": time.Since(started).Milliseconds(),
+			"database_pool": map[string]any{
+				"open": stats.OpenConnections,
+				"in_use": stats.InUse,
+				"idle": stats.Idle,
+				"max_open": stats.MaxOpenConnections,
+				"wait_count": stats.WaitCount,
+				"wait_duration_ms": stats.WaitDuration.Milliseconds(),
+			},
 			"uptime_seconds": int64(time.Since(s.startedAt).Seconds()),
 			"checked_at": time.Now().UTC().Format(time.RFC3339),
 		})
