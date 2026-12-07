@@ -83,6 +83,10 @@ func (s *Server) createStockTransfer(w http.ResponseWriter,r *http.Request) erro
 		if _,err:=activeBranch(tx,in.FromBranchID,tenant);err!=nil{return err}
 		if _,err:=activeBranch(tx,in.ToBranchID,tenant);err!=nil{return err}
 		if _,err:=activeProduct(tx,in.ProductID,tenant);err!=nil{return err}
+		var available int64
+		stockErr:=tx.QueryRow(`SELECT quantity FROM stock WHERE tenant_id=? AND branch_id=? AND product_id=?`,tenant,in.FromBranchID,in.ProductID).Scan(&available)
+		if stockErr!=nil && stockErr!=sql.ErrNoRows{return stockErr}
+		if in.Quantity>available{return errf(409,"requested quantity exceeds the source branch's available stock (%d)",available)}
 		return insertErrTransfer(tx,s.db.dialect,tenant,number,in,now,&id)
 	})
 	if err!=nil{return err}
