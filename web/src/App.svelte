@@ -194,10 +194,11 @@
       posCart = []; posShift = null; lastReceipt = null;
       activeCustomer = null; customerSales = []; customers = [];
       returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
-      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
+      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = []; stockTransfers = []; receivingTransfer = null;
       notice = `Switched to ${result.business_name}.`;
       await loadMemberships();
       await refreshData();
+      await loadStockTransfers();
       await loadCurrentShift();
     } catch (err) { error = err.message; await loadMemberships(); }
     finally { busy = false; }
@@ -350,7 +351,7 @@
       token = ''; user = null; view = 'overview';
       localStorage.removeItem('touchin_token'); localStorage.removeItem('touchin_user');
       branches = []; products = []; stock = []; sales = []; customers = [];
-      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = [];
+      suppliers = []; purchaseOrders = []; stocktakes = []; expenses = []; stockTransfers = []; receivingTransfer = null;
       activeCustomer = null; customerSales = []; memberships = [];
       posCart = []; posShift = null; lastReceipt = null; pendingOfflineSales = [];
       returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true }; saleReturns = [];
