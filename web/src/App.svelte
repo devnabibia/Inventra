@@ -280,6 +280,9 @@
       customers = customerRows || [];
       if (!stockForm.branch_id && branches.length) stockForm.branch_id = String(branches[0].id);
       if (!stockForm.product_id && products.length) stockForm.product_id = String(products[0].id);
+      if (!transferForm.from_branch_id && branches.length) transferForm.from_branch_id = String(branches[0].id);
+      if (!transferForm.to_branch_id && branches.length > 1) transferForm.to_branch_id = String(branches[1].id);
+      if (!transferForm.product_id && products.length) transferForm.product_id = String(products[0].id);
       if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
       if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
       if (!saleForm.product_id && products.length) saleForm.product_id = String(products[0].id);
