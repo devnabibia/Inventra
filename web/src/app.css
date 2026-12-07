@@ -501,3 +501,15 @@ input:focus, select:focus, textarea:focus {
 @media(max-width:620px){.pos-daily-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pos-daily-summary article{padding:11px}.pos-daily-summary article>strong{font-size:16px}.pos-checkout .btn.primary.full{min-height:52px}}
 
 .pos-stock-alert{width:100%;font:inherit;text-align:left;cursor:pointer}.pos-stock-alert:hover{border-color:#e9c979;background:#fff4d9}.pos-stock-alert:focus-visible{outline:3px solid #315efb55;outline-offset:2px}
+
+
+/* Branch transfer workflow */
+.page-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.transfer-history-panel{grid-column:1/-1}
+.transfer-filters{display:grid;grid-template-columns:minmax(220px,1fr) minmax(170px,220px);gap:10px;margin:0 0 15px}
+.transfer-filters input,.transfer-filters select{height:40px;font-size:11px}
+.stock-availability{margin:0;padding:10px 12px;border:1px solid #e5ebf5;border-radius:8px;background:#f8faff;color:#65748a;font-size:11px}
+.stock-availability strong{color:#263b60}
+.receive-transfer-box{padding:15px;margin:0 0 16px;border:1px solid #dce5ff;border-radius:10px;background:#f8faff}
+.receive-transfer-box .panel-heading{margin-bottom:0}
+@media(max-width:760px){.page-actions{width:100%}.page-actions .btn{flex:1}.transfer-filters{grid-template-columns:1fr}.transfer-history-panel{grid-column:auto}}
