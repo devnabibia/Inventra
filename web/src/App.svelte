@@ -1312,19 +1312,24 @@
             {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
           </section>
         {:else if view === 'pos'}
-          <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">{posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
+          <div class="page-heading pos-page-heading"><div><span class="eyebrow">CHECKOUT</span><h1>Point of Sale</h1><p>Search for a product, add it to the cart and take payment.</p></div><span class:pos-ready={!!posShift} class="status-pill">{posShift ? 'Ready to sell' : 'Open shift to start'}</span></div>
+          {#if !posShift}
+            <section class="panel pos-shift-start">
+              <div><strong>Start selling</strong><p>Choose your branch and enter the cash float for this shift.</p></div>
+              <form class="shift-form" onsubmit={startCashierShift}>
+                <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                <label>Opening cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
+                <button class="btn primary" disabled={busy || !branches.length}>Open shift</button>
+              </form>
+            </section>
+          {:else}
+            <div class="pos-active-shift"><span><i class="live-dot"></i> Selling at <strong>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'}</strong></span><button class="text-button" onclick={() => view = 'reports'}>Shift summary & close →</button></div>
+          {/if}
           <section class="pos-layout">
             <article class="panel pos-catalogue">
-              <div class="panel-heading"><div><h3>Product catalogue</h3><p>Tap an item to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
-              <label class="pos-branch">Selling branch<select bind:value={posBranchId} disabled={!!posShift}>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+              <div class="panel-heading"><div><h3>Products</h3><p>Select a product to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
               <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
               <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
-              {#if posBranchLowStock.length}
-                <button type="button" class="pos-stock-alert" onclick={() => view = 'alerts'} aria-label="Open stock alerts for this branch"><strong>{posBranchLowStock.length} low-stock item(s)</strong><span>Open stock alerts →</span></button>
-              {/if}
-              {#if posQuickProducts.length && !posSearch.trim() && posCategory === 'all'}
-                <div class="pos-quick-picks"><span>Quick picks</span>{#each posQuickProducts as product}<button type="button" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>{product.name} <b>{money(product.unit_price)}</b></button>{/each}</div>
-              {/if}
               <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
               <div class="pos-products">
                 {#each filteredPosProducts as product}
@@ -1336,8 +1341,11 @@
               </div>
             </article>
             <article class="panel pos-checkout">
-              <div class="panel-heading"><div><h3>Current order</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items in cart</p></div><button class="text-button danger-text" onclick={() => { posCart = []; cashReceived = ''; }} disabled={!posCart.length}>Clear cart</button></div>
-              <label class="pos-customer">Customer profile (optional)<select bind:value={posCustomerId}><option value="">Walk-in / unregistered</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
+              <div class="panel-heading"><div><h3>Cart</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items</p></div><button class="text-button danger-text" onclick={() => { posCart = []; cashReceived = ''; }} disabled={!posCart.length}>Clear cart</button></div>
+              <details class="pos-optional-customer">
+                <summary>Add customer (optional)</summary>
+                <label class="pos-customer">Customer<select bind:value={posCustomerId}><option value="">Walk-in customer</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
+              </details>
               {#if posCart.length}
                 <div class="cart-lines">
                   {#each posCart as line}
@@ -1354,7 +1362,6 @@
                   <select value={posPayments[0]?.method || 'cash'} onchange={event => { posPayments = [{ method: event.currentTarget.value, amount: '', reference: '', intentId: '', status: '' }]; cashReceived = ''; }}>
                     <option value="cash">Cash</option>
                     <option value="mpesa" disabled={!paymentConfig.mpesa_available}>M-Pesa{paymentConfig.mpesa_available ? '' : ' (not configured)'}</option>
-                    <option value="card" disabled={!paymentConfig.card_available}>Card{paymentConfig.card_available ? '' : ' (not configured)'}</option>
                   </select>
                 </label>
                 {#if posPayments[0]?.method === 'mpesa'}
