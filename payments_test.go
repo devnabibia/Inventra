@@ -42,6 +42,7 @@ func TestMpesaCallbackConfirmsAndAcknowledgesDuplicate(t *testing.T) {
 		"CallbackMetadata": map[string]any{"Item": []any{
 			map[string]any{"Name":"Amount","Value":123},
 			map[string]any{"Name":"MpesaReceiptNumber","Value":"QAB123XYZ"},
+			map[string]any{"Name":"PhoneNumber","Value":254712345678},
 		}},
 	}}}
 	raw, _ := json.Marshal(body)
