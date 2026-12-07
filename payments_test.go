@@ -56,7 +56,7 @@ func TestMpesaCallbackConfirmsAndAcknowledgesDuplicate(t *testing.T) {
 	if rec := call(); rec.Code != http.StatusOK { t.Fatalf("duplicate callback: %d %s", rec.Code, rec.Body.String()) }
 
 	var status, receipt string
-	if err := db.QueryRow(`SELECT status,provider_reference FROM payment_intents WHERE id=?`, "mpesa-intent-test").Scan(&status,&receipt); err != nil { t.Fatal(err) }
+	if err := db.QueryRow(`SELECT status,COALESCE(provider_reference,'') FROM payment_intents WHERE id=?`, "mpesa-intent-test").Scan(&status,&receipt); err != nil { t.Fatal(err) }
 	if status != "paid" || receipt != "QAB123XYZ" { t.Fatalf("unexpected payment result: status=%s receipt=%s", status, receipt) }
 }
 
