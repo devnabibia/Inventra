@@ -725,7 +725,7 @@
     busy = true; error = ''; notice = '';
     try {
       const result = await api('/payments/mpesa/stkpush', { method: 'POST', body: JSON.stringify({
-        amount, phone: mpesaPhone.trim(), reference: 'TOUCHIN POS', description: 'TouchIn POS checkout'
+        amount, phone: mpesaPhone.trim(), reference: 'INVENTRA POS', description: 'Inventra POS checkout'
       }) });
       updatePaymentLine(index, { amount: amount.toFixed(2), intentId: result.id, status: 'pending', reference: '' });
       notice = 'STK Push sent. Ask the customer to approve the prompt, then check its status.';
@@ -739,7 +739,7 @@
     if (!amount || !posCart.length) { error = 'Set a valid card amount and add items first.'; return; }
     const checkoutWindow = window.open('about:blank', '_blank');
     if (!checkoutWindow) {
-      error = 'Allow pop-ups for TouchIn so the secure card checkout can open without losing your POS basket.';
+      error = 'Allow pop-ups for Inventra so the secure card checkout can open without losing your POS basket.';
       return;
     }
     busy = true; error = ''; notice = '';
