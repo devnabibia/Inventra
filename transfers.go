@@ -105,6 +105,15 @@ func (s *Server) getStockTransfer(tenant,id int64)(StockTransfer,error){
 	return scanStockTransfer(s.db.QueryRow(transferSelect+" WHERE t.tenant_id=? AND t.id=?",tenant,id))
 }
 
+func (s *Server) getStockTransferH(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil { return err }
+	item, err := s.getStockTransfer(tenantIDFromRequest(r), id)
+	if err == sql.ErrNoRows { return errf(http.StatusNotFound, "stock transfer not found") }
+	if err != nil { return err }
+	return writeJSON(w, http.StatusOK, item)
+}
+
 func (s *Server) updateStockTransferStatus(w http.ResponseWriter,r *http.Request,action string) error {
 	id,err:=pathID(r);if err!=nil{return err}
 	tenant:=tenantIDFromRequest(r);now:=ts(time.Now())
