@@ -499,3 +499,5 @@ input:focus, select:focus, textarea:focus {
 .pos-stock-alert{cursor:pointer}
 @media(max-width:1050px){.pos-daily-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:620px){.pos-daily-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pos-daily-summary article{padding:11px}.pos-daily-summary article>strong{font-size:16px}.pos-checkout .btn.primary.full{min-height:52px}}
+
+.pos-stock-alert{width:100%;font:inherit;text-align:left;cursor:pointer}.pos-stock-alert:hover{border-color:#e9c979;background:#fff4d9}.pos-stock-alert:focus-visible{outline:3px solid #315efb55;outline-offset:2px}
