@@ -975,7 +975,8 @@
             todayRevenue: posTodayRevenue,
             ordersToday: posTodaySales.length,
             productCount: products.length,
-            lowStockCount: lowStock.length
+            lowStockCount: lowStock.length,
+            apiBase: API_BASE
           }}></div>
           <section class="content-grid">
             <article class="panel recent-panel"><div class="panel-heading"><div><h3>Recent sales</h3><p>Latest transactions from your business</p></div><button class="text-button" onclick={() => view = 'sales'}>View all →</button></div>
