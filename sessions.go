@@ -72,6 +72,13 @@ func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) error {
 	if affected == 0 {
 		return errf(http.StatusNotFound, "session not found")
 	}
+	if _, err := s.db.Exec(`INSERT INTO audit_events
+		(tenant_id, actor_user_id, action, method, path, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		identity.TenantID, identity.UserID, "revoke session", http.MethodDelete,
+		r.URL.Path, http.StatusNoContent, ts(time.Now().UTC())); err != nil {
+		return err
+	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
