@@ -335,6 +335,7 @@
       await loadMemberships();
       await loadPaymentConfig();
       await refreshData();
+      await loadStockTransfers();
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
