@@ -146,6 +146,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /auth/login", wrap(s.login))
 	mux.HandleFunc("GET /auth/me", wrap(s.me))
 	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
+	mux.HandleFunc("GET /auth/sessions", wrap(s.listSessions))
+	mux.HandleFunc("DELETE /auth/sessions/{sessionID}", wrap(s.revokeSession))
 	mux.HandleFunc("GET /auth/memberships", wrap(s.listMemberships))
 	mux.HandleFunc("POST /auth/switch", wrap(s.switchMembership))
 	mux.HandleFunc("GET /audit", s.requireRoles(wrap(s.listAuditEvents), "owner", "manager"))
