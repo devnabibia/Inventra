@@ -48,6 +48,7 @@
   let topProducts = [];
   let teamMembers = [];
   let auditEvents = [];
+  let sessions = [];
   let teamForm = { email: '', role: 'staff' };
   let memberships = [];
   let branchForm = { code: '', name: '', address: '' };
@@ -110,7 +111,9 @@
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'reports', label: 'Reports', icon: '▥' },
     { id: 'team', label: 'Team', icon: '♙' },
-    { id: 'activity', label: 'Activity log', icon: '◷' }
+    { id: 'activity', label: 'Activity log', icon: '◷' },
+    { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
+    { id: 'sessions', label: 'Sessions', icon: '⌁' }
   ];
 
   async function downloadCSV(resource) {
@@ -183,6 +186,21 @@
   async function loadAudit() {
     if (!['owner', 'manager'].includes(user?.role)) return;
     auditEvents = await api('/audit?limit=100');
+  }
+
+  async function loadSessions() {
+    sessions = await api('/auth/sessions') || [];
+  }
+
+  async function revokeSession(sessionId) {
+    if (!confirm('Sign out this session? That device will need to log in again.')) return;
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/auth/sessions/${sessionId}`, { method: 'DELETE' });
+      notice = 'Session revoked successfully.';
+      await loadSessions();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
   }
 
   async function addTeamMember(event) {
@@ -922,7 +940,7 @@
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
-          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if item.id === 'stock' && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
         {/each}
       </nav>
       <div class="sidebar-bottom">
@@ -1295,6 +1313,42 @@
               </article>
             </section>
           {/if}
+        {:else if view === 'alerts'}
+          <div class="page-heading"><div><span class="eyebrow">INVENTORY WATCH</span><h1>Stock alerts</h1><p>Products at or below their branch reorder levels.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh alerts</button></div>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Low-stock notifications</h3><p>{lowStock.length} products need attention across your branches</p></div></div>
+            {#if lowStock.length}
+              <div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch</th><th>SKU</th><th>Available</th><th>Reorder at</th><th>Suggested order</th></tr></thead><tbody>
+                {#each lowStock as item}
+                  <tr><td class="strong">{item.product}</td><td>{item.branch}</td><td><code>{item.sku}</code></td><td><span class="status-pill warning">{item.quantity}</span></td><td>{item.reorder_level}</td><td class="strong">{item.suggested_reorder}</td></tr>
+                {/each}
+              </tbody></table></div>
+            {:else}
+              <div class="healthy-state"><span>✓</span><strong>Stock levels look healthy</strong><p>There are no products below their reorder levels right now.</p></div>
+            {/if}
+          </section>
+        {:else if view === 'sessions'}
+          <div class="page-heading"><div><span class="eyebrow">ACCOUNT SECURITY</span><h1>Active sessions</h1><p>Review sign-ins for this account and revoke sessions you no longer use.</p></div><button class="btn secondary" onclick={loadSessions}>↻ Refresh sessions</button></div>
+          <section class="panel">
+            <div class="panel-heading"><div><h3>Your signed-in devices</h3><p>Session details are private to your account and current business.</p></div><span class="count-badge">{sessions.length} active</span></div>
+            {#if sessions.length}
+              <div class="team-list">
+                {#each sessions as session}
+                  <div class="team-member">
+                    <span class="avatar">⌁</span>
+                    <div class="team-member-copy"><strong>Session #{session.id}</strong><small>Started {dateLabel(session.created_at)} · Expires {dateLabel(session.expires_at)}</small></div>
+                    {#if session.current}
+                      <span class="status-pill">This device</span>
+                    {:else}
+                      <button class="text-button danger-text" disabled={busy} onclick={() => revokeSession(session.id)}>Revoke</button>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <div class="empty-state small"><strong>No active sessions found</strong><p>Refresh to check your current sign-in.</p></div>
+            {/if}
+          </section>
         {:else if view === 'activity'}
           <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business workspace.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
           <section class="panel">

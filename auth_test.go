@@ -427,3 +427,55 @@ func TestUserCanListAndSwitchBetweenBusinessMemberships(t *testing.T) {
 	forbidden := authRequest(t, handler, "POST", "/auth/switch", map[string]int64{"tenant_id": member.TenantID + 999}, loggedIn.Token)
 	if forbidden.Code != http.StatusForbidden { t.Fatalf("unauthorized tenant switch status=%d", forbidden.Code) }
 }
+
+
+func TestSessionManagementIsScopedToAuthenticatedUserAndTenant(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	handler := newServer(db, "").routes()
+
+	register := func(email, business string) string {
+		t.Helper()
+		resp := authRequest(t, handler, "POST", "/auth/register", map[string]string{
+			"business_name": business, "full_name": business + " Owner",
+			"email": email, "password": "long-test-password-123",
+		}, "")
+		if resp.Code != http.StatusCreated { t.Fatalf("register: %d %s", resp.Code, resp.Body.String()) }
+		var payload struct { Token string `json:"token"` }
+		if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil { t.Fatal(err) }
+		return payload.Token
+	}
+	tokenA := register("session-a@example.test", "Session A")
+	tokenB := register("session-b@example.test", "Session B")
+
+	// Login creates a second active session for the same user.
+	login := authRequest(t, handler, "POST", "/auth/login", map[string]string{
+		"email": "session-a@example.test", "password": "long-test-password-123",
+	}, "")
+	if login.Code != http.StatusOK { t.Fatalf("login: %d %s", login.Code, login.Body.String()) }
+	var loginPayload struct { Token string `json:"token"` }
+	if err := json.Unmarshal(login.Body.Bytes(), &loginPayload); err != nil { t.Fatal(err) }
+
+	list := authRequest(t, handler, "GET", "/auth/sessions", nil, tokenA)
+	if list.Code != http.StatusOK { t.Fatalf("list sessions: %d %s", list.Code, list.Body.String()) }
+	var sessions []userSession
+	if err := json.Unmarshal(list.Body.Bytes(), &sessions); err != nil { t.Fatal(err) }
+	if len(sessions) != 2 { t.Fatalf("got %d sessions, want 2", len(sessions)) }
+	currentCount := 0
+	for _, session := range sessions { if session.Current { currentCount++ } }
+	if currentCount != 1 { t.Fatalf("got %d current sessions, want exactly 1", currentCount) }
+
+	// A different user cannot revoke the first user's session, even by ID.
+	foreign := authRequest(t, handler, "DELETE", "/auth/sessions/"+itoa(sessions[0].ID), nil, tokenB)
+	if foreign.Code != http.StatusNotFound { t.Fatalf("foreign revoke status=%d, want 404", foreign.Code) }
+
+	revoke := authRequest(t, handler, "DELETE", "/auth/sessions/"+itoa(sessions[0].ID), nil, tokenA)
+	if revoke.Code != http.StatusNoContent { t.Fatalf("revoke status=%d body=%s", revoke.Code, revoke.Body.String()) }
+
+	after := authRequest(t, handler, "GET", "/auth/sessions", nil, tokenA)
+	if after.Code != http.StatusOK { t.Fatalf("list after revoke: %d %s", after.Code, after.Body.String()) }
+	sessions = nil
+	if err := json.Unmarshal(after.Body.Bytes(), &sessions); err != nil { t.Fatal(err) }
+	if len(sessions) != 1 { t.Fatalf("got %d sessions after revoke, want 1", len(sessions)) }
+}
