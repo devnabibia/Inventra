@@ -469,3 +469,19 @@ input:focus, select:focus, textarea:focus {
 
 /* Focused POS convenience and recovery details */
 .pos-quick-picks{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.pos-quick-picks>span{font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-right:4px}.pos-quick-picks button{display:flex;gap:8px;align-items:center;border:1px solid #e5eaf0;background:#fff;border-radius:8px;padding:7px 10px;font-size:12px;color:#334155}.pos-quick-picks button:disabled{opacity:.45}.pos-stock-alert{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;margin:10px 0;background:#fff8e8;border:1px solid #f4dfb3;border-radius:9px;font-size:12px;color:#805b14}.pos-stock-alert span{color:#946b1b}.receipt-actions{display:flex;gap:8px;flex-wrap:wrap}.offline-queue{display:grid;gap:8px}.offline-queue>div:first-child p{margin:4px 0 0}.offline-queue-item{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;padding-top:7px;border-top:1px solid #eadbb7;font-size:11px}.offline-queue-item small{width:100%;color:#9b3c32;overflow-wrap:anywhere}
+
+/* Live API health indicator and accessible interaction states */
+.react-health-group{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
+.pulse-status.api-checking{color:#64748b}
+.pulse-status.api-checking i{background:#94a3b8;animation:touchin-pulse 1.4s ease-in-out infinite}
+.pulse-status.api-online{color:#16845b}
+.pulse-status.api-online i{background:#16845b}
+.pulse-status.api-degraded{color:#a96b18}
+.pulse-status.api-degraded i{background:#c47a18}
+.pulse-status.api-offline{color:#b54740}
+.pulse-status.api-offline i{background:#d94841}
+.react-health-checked{font-size:10px;color:#94a3b8}
+.react-insights button:focus-visible{outline:3px solid #315efb66;outline-offset:3px;border-radius:5px}
+@keyframes touchin-pulse{50%{opacity:.35;box-shadow:0 0 0 4px #94a3b833}}
+@media(prefers-reduced-motion:reduce){.pulse-status.api-checking i{animation:none}}
+@media(max-width:620px){.react-health-group{align-items:flex-start;flex-direction:column;gap:8px}.react-insights-footer{gap:12px}}
