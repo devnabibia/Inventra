@@ -112,7 +112,7 @@ For legacy default-tenant requests, send the key as `X-API-Key`. For business ac
 | Area | Endpoints |
 |---|---|
 | Health | `GET /health` |
-| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` |
+| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `GET /auth/sessions`, `DELETE /auth/sessions/{sessionID}` |
 | Branches | `POST/GET /branches`, `GET/PATCH /branches/{id}` |
 | Products | `POST/GET /products`, `GET/PATCH/DELETE /products/{id}` |
 | Stock | `GET /stock`, `POST /stock/receive`, `/stock/adjust`, `/stock/transfer`, `GET /stock/movements`, `/stocktakes` |
@@ -160,6 +160,10 @@ Set these values in Render's environment settings. Do not paste credentials into
 | `STRIPE_SUCCESS_URL`, `STRIPE_CANCEL_URL` | HTTPS URLs in the dashboard for checkout return/cancel |
 
 Register the Daraja callback as `{MPESA_CALLBACK_BASE_URL}/payments/mpesa/callback/{MPESA_CALLBACK_TOKEN}`. Register the Stripe webhook at `{API_BASE}/payments/stripe/webhook` for `checkout.session.completed`. Provider payments are only usable for POS sales after their server-side callback/webhook confirms payment and the cashier checks the payment status.
+
+## Operations
+
+See [OPERATIONS.md](OPERATIONS.md) for the scheduled encrypted PostgreSQL backup workflow, restore test procedure, health monitoring and session security details. Configure the required GitHub Actions secrets before expecting scheduled backups to run successfully.
 
 ## Quality checks
 
