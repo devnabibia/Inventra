@@ -77,7 +77,7 @@ Run at 100, 250, 500 and 1,000 VUs before making a capacity claim. Record p50/p9
 
 ### Run the isolated local load-test harness (Windows)
 
-For a no-cost first pass when no staging server is available, use the PowerShell harness from the repository root. It builds the API, starts it on loopback only (`127.0.0.1:18081`, creates a separate SQLite database under `.local-staging/`, registers a synthetic tenant, seeds two branches and twenty products, then runs the read-only k6 scenario.
+For a no-cost first pass when no staging server is available, use the PowerShell harness from the repository root. It builds the API, starts it on loopback only (`127.0.0.1:18081`), creates a separate SQLite database under `.local-staging/`, registers a synthetic tenant, seeds two branches and twenty products, then runs the read-only k6 scenario.
 
 Install Go (matching `go.mod`) and [k6](https://k6.io/docs/get-started/installation/) first. Then run one level at a time:
 
