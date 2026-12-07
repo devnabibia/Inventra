@@ -36,7 +36,7 @@ func TestMpesaCallbackConfirmsAndAcknowledgesDuplicate(t *testing.T) {
 		VALUES(?,?,'mpesa',12300,'pending','254712345678','ws_CO_TEST',?,?)`, "mpesa-intent-test", tenantID, now, now)
 	if err != nil { t.Fatal(err) }
 
-	t.Setenv("MPESA_CALLBACK_TOKEN", "test-callback-secret")
+	t.Setenv("MPESA_CALLBACK_TOKEN", "test-callback-secret-0123456789abcdef")
 	body := map[string]any{"Body": map[string]any{"stkCallback": map[string]any{
 		"CheckoutRequestID": "ws_CO_TEST", "ResultCode": 0, "ResultDesc": "Success",
 		"CallbackMetadata": map[string]any{"Item": []any{
@@ -47,10 +47,9 @@ func TestMpesaCallbackConfirmsAndAcknowledgesDuplicate(t *testing.T) {
 	raw, _ := json.Marshal(body)
 	s := newServer(db, "")
 	call := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/payments/mpesa/callback/test-callback-secret", bytes.NewReader(raw))
-		req.SetPathValue("token", "test-callback-secret")
+		req := httptest.NewRequest(http.MethodPost, "/payments/mpesa/callback/test-callback-secret-0123456789abcdef", bytes.NewReader(raw))
 		rec := httptest.NewRecorder()
-		wrap(s.mpesaCallback).ServeHTTP(rec, req)
+		s.routes().ServeHTTP(rec, req)
 		return rec
 	}
 	if rec := call(); rec.Code != http.StatusOK { t.Fatalf("first callback: %d %s", rec.Code, rec.Body.String()) }
