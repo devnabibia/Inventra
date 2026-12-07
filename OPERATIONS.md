@@ -74,6 +74,24 @@ The script refuses known production hostnames unless `ALLOW_PRODUCTION_LOAD_TEST
 
 Run at 100, 250, 500 and 1,000 VUs before making a capacity claim. Record p50/p95/p99 latency, request rate, error rate, Render CPU/memory, instance count, database active connections, and pool wait count/duration. Afterward, verify database health and data integrity. A passing read-only test is necessary but not sufficient for checkout capacity: separately validate concurrent stock deduction, idempotent sale retries, tenant isolation and payment callbacks in staging.
 
+
+### Run the isolated local load-test harness (Windows)
+
+For a no-cost first pass when no staging server is available, use the PowerShell harness from the repository root. It builds the API, starts it on loopback only (`127.0.0.1:18081`, creates a separate SQLite database under `.local-staging/`, registers a synthetic tenant, seeds two branches and twenty products, then runs the read-only k6 scenario.
+
+Install Go (matching `go.mod`) and [k6](https://k6.io/docs/get-started/installation/) first. Then run one level at a time:
+
+```powershell
+.\loadtest\local-staging.ps1 -TargetVUs 100
+.\loadtest\local-staging.ps1 -TargetVUs 250
+.\loadtest\local-staging.ps1 -TargetVUs 500
+.\loadtest\local-staging.ps1 -TargetVUs 1000
+```
+
+The harness deliberately clears `DATABASE_URL`, sets `APP_ENV=development`, and uses its own local database; it does not connect to Render or a hosted database. It restores the caller's environment variables and stops its local API process when the run ends. The generated database and API logs remain under `.local-staging/` for review and are excluded from Git.
+
+This measures the local machine and local SQLite setup, **not Render or hosted PostgreSQL capacity**. Use it to catch regressions and validate the load-test workflow. Do not use a local result to claim that the hosted service supports the same number of customers. Hosted capacity still requires the separate staging test described above.
+
 ## Account security
 
 The **Sessions** page lists the current account's active sessions for the selected business. Users can revoke other sessions; raw session tokens are never returned by the API. Session revocations are recorded in the tenant-scoped Activity log.
