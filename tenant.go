@@ -123,7 +123,7 @@ func ensureTenantFoundation(db *sql.DB) error {
 			notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
 			approved_at TEXT, dispatched_at TEXT, completed_at TEXT,
 			UNIQUE(tenant_id,transfer_number), CHECK(from_branch_id <> to_branch_id)
-		`),
+		)`),
 		`CREATE INDEX IF NOT EXISTS idx_stock_transfers_tenant_date ON stock_transfers(tenant_id,created_at)`,
 		`CREATE TABLE IF NOT EXISTS stocktakes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
