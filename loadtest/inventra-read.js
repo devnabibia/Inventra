@@ -28,7 +28,7 @@ export const options = {
 export function setup() {
   if (!token) throw new Error("Set INVENTRA_TOKEN to a valid test-user bearer token.");
   const host = new URL(baseURL).hostname;
-  const productionHost = host === "touch-in.vercel.app" || host.endsWith(".onrender.com");
+  const productionHost = host === "touch-in.vercel.app" || host === "inventra-api-ik25.onrender.com";
   if (productionHost && __ENV.ALLOW_PRODUCTION_LOAD_TEST !== "true") {
     throw new Error("Refusing to load test production. Use staging, or explicitly set ALLOW_PRODUCTION_LOAD_TEST=true after approval.");
   }
