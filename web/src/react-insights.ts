@@ -6,7 +6,6 @@ export function mountReactInsights(node: HTMLElement, initialProps: InsightsProp
   const root: Root = createRoot(node);
   const render = (props: InsightsProps) => root.render(React.createElement(InsightsWidget, props));
   render(initialProps);
-
   return {
     update(props: InsightsProps) { render(props); },
     destroy() { root.unmount(); },
