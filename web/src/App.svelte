@@ -41,6 +41,9 @@
   $: posTodaySales = sales.filter(sale => { if (sale.status !== 'completed') return false; const date = new Date(sale.created_at); const now = new Date(); return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate(); });
   $: posTodayRevenue = posTodaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
   $: posTodayCash = posTodaySales.reduce((sum, sale) => sum + (sale.payments || []).filter(payment => payment.method === 'cash').reduce((subtotal, payment) => subtotal + Number(payment.amount || 0), 0), 0);
+  $: posTodayMpesa = posTodaySales.reduce((sum, sale) => sum + (sale.payments || []).filter(payment => payment.method === 'mpesa').reduce((subtotal, payment) => subtotal + Number(payment.amount || 0), 0), 0);
+  $: posTodayExpenses = expenses.filter(expense => !expense.is_void && String(expense.spent_at || expense.created_at || '').slice(0, 10) === new Date().toISOString().slice(0, 10)).reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+  $: posTodayNetBeforeStockCost = posTodayRevenue - posTodayExpenses;
   let saleReturns = [];
   let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
   $: selectedReturnSale = sales.find(sale => String(sale.id) === String(returnForm.sale_id));
@@ -137,11 +140,19 @@
 
   async function api(path, options = {}) {
     const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers };
-    const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
-    if (response.status === 204) return null;
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
-    return payload;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: options.signal || controller.signal });
+      if (response.status === 204) return null;
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+      return payload;
+    } catch (err) {
+      if (err?.name === 'AbortError') throw new Error('The request took too long. Check your connection and try again.');
+      if (!navigator.onLine) throw new Error('You are offline. Check your internet connection and retry.');
+      throw err;
+    } finally { window.clearTimeout(timeout); }
   }
 
   async function loadPaymentConfig() {
@@ -745,6 +756,7 @@
 
   async function checkoutPOS(event) {
     event.preventDefault();
+    if (busy) return;
     if (!posShift) { error = 'Open a cashier shift before checking out.'; return; }
     if (!posCart.length) { error = 'Add at least one product to the cart.'; return; }
 
@@ -789,6 +801,7 @@
       notice = `Sale #${sale.id} completed. Receipt is ready.`;
       await refreshData();
       await loadCurrentShift();
+      await loadFinance();
     } catch (err) {
       const containsProviderPayment = payments.some(line => line.method !== 'cash');
       if (containsProviderPayment) {
@@ -888,7 +901,7 @@
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
-      loadMemberships().then(loadPaymentConfig).then(refreshData).then(loadCurrentShift).then(refreshOfflineQueue).then(syncOfflineSales);
+      loadMemberships().then(loadPaymentConfig).then(refreshData).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
     return () => window.removeEventListener('online', onlineHandler);
   });
@@ -1095,7 +1108,14 @@
             {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
           </section>
         {:else if view === 'pos'}
-          <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">${posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
+          <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">{posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
+          <section class="pos-daily-summary" aria-label="Today's business summary">
+            <article><span>Sales today</span><strong>{money(posTodayRevenue)}</strong><small>{posTodaySales.length} completed orders</small></article>
+            <article><span>Cash received</span><strong>{money(posTodayCash)}</strong><small>Confirmed cash payments</small></article>
+            <article><span>M-Pesa received</span><strong>{money(posTodayMpesa)}</strong><small>Recorded M-Pesa payments</small></article>
+            <article><span>Expenses today</span><strong>{money(posTodayExpenses)}</strong><small>Recorded expenses</small></article>
+            <article class="pos-summary-net"><span>After expenses</span><strong>{money(posTodayNetBeforeStockCost)}</strong><small>Before cost of goods and refunds</small></article>
+          </section>
           {#if !posShift}
             <section class="panel shift-panel">
               <div><h3>Start selling</h3><p>Choose your branch and opening cash float.</p></div>
@@ -1186,7 +1206,7 @@
               {#if lastReceipt.cashReceived > 0}
                 {#if lastReceipt.historical}<div class="receipt-line"><span>Cash payment recorded</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>Not recorded</strong></div>{:else}<div class="receipt-line"><span>Cash received</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>{money(lastReceipt.changeDue)}</strong></div>{/if}
               {/if}
-              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount)).join(' · ') || 'CASH'}</p>
+              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount) + (payment.reference ? ` · Ref ${payment.reference}` : '')).join(' · ') || 'CASH'}</p>
               <div class="receipt-foot">Thank you for shopping with us. Please keep this receipt for your records.</div>
             </section>
           {/if}
