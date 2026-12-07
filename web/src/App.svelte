@@ -1014,6 +1014,27 @@
             <article><span>Expenses today</span><strong>{money(posTodayExpenses)}</strong><small>Recorded expenses</small></article>
             <article class="pos-summary-net"><span>After expenses</span><strong>{money(posTodayNetBeforeStockCost)}</strong><small>Before cost of goods and refunds</small></article>
           </section>
+          {#if !posShift}
+            <section class="panel shift-panel">
+              <div><h3>Cashier shift</h3><p>Open a shift before starting checkout.</p></div>
+              <form class="shift-form" onsubmit={startCashierShift}>
+                <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                <label>Opening float (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
+                <button class="btn primary" disabled={busy || !branches.length}>Open shift</button>
+              </form>
+            </section>
+          {:else}
+            <div class="pos-active-shift overview-shift-panel"><span><i class="live-dot"></i> Shift open · {branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'}</span><button class="text-button" onclick={() => view = 'reports'}>Shift reports & close →</button></div>
+          {/if}
+          {#if pendingOfflineSales.length || syncingOffline}
+            <div class="alert warning offline-queue">
+              <div><strong>{syncingOffline ? 'Synchronising offline sales…' : `${pendingOfflineSales.length} offline sale(s) awaiting confirmation`}</strong><p>Saved on this device. They are not included in reports until the server confirms them.</p></div>
+              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Retry sync</button>
+              {#each pendingOfflineSales as item}
+                <div class="offline-queue-item"><span>Saved {new Date(item.createdAt).toLocaleString('en-KE')} · {(item.payload?.items || []).length} item line(s)</span><span class="status-pill">{item.status || 'queued'}</span>{#if item.lastError}<small>{item.lastError}</small>{/if}</div>
+              {/each}
+            </div>
+          {/if}
           <div use:mountReactInsights={{
             todayRevenue: posTodayRevenue,
             ordersToday: posTodaySales.length,
@@ -1137,27 +1158,6 @@
           </section>
         {:else if view === 'pos'}
           <div class="page-heading"><div><span class="eyebrow">FAST CHECKOUT</span><h1>Point of Sale</h1><p>Scan or select products, take payment and issue a receipt.</p></div><span class="status-pill">{posShift ? 'Cashier shift open' : 'Shift required'}</span></div>
-          {#if !posShift}
-            <section class="panel shift-panel">
-              <div><h3>Start selling</h3><p>Choose your branch and opening cash float.</p></div>
-              <form class="shift-form" onsubmit={startCashierShift}>
-                <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
-                <label>Opening float (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
-                <button class="btn primary" disabled={busy || !branches.length}>Open shift</button>
-              </form>
-            </section>
-          {:else}
-            <div class="pos-active-shift"><span><i class="live-dot"></i> Shift open · {branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'}</span><button class="text-button" onclick={() => view = 'reports'}>Shift reports & close →</button></div>
-          {/if}
-          {#if pendingOfflineSales.length || syncingOffline}
-            <div class="alert warning offline-queue">
-              <div><strong>{syncingOffline ? 'Synchronising offline sales…' : `${pendingOfflineSales.length} offline sale(s) awaiting confirmation`}</strong><p>Saved on this device. They are not included in reports until the server confirms them.</p></div>
-              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Retry sync</button>
-              {#each pendingOfflineSales as item}
-                <div class="offline-queue-item"><span>Saved {new Date(item.createdAt).toLocaleString('en-KE')} · {(item.payload?.items || []).length} item line(s)</span><span class="status-pill">{item.status || 'queued'}</span>{#if item.lastError}<small>{item.lastError}</small>{/if}</div>
-              {/each}
-            </div>
-          {/if}
           <section class="pos-layout">
             <article class="panel pos-catalogue">
               <div class="panel-heading"><div><h3>Product catalogue</h3><p>Tap an item to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
