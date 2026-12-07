@@ -24,7 +24,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) error {
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 	currentHash := tokenHash(token)
-	rows, err := s.db.Query(`SELECT id, created_at, expires_at
+	rows, err := s.db.Query(`SELECT id, created_at, expires_at, token_hash
 		FROM sessions
 		WHERE user_id = ? AND tenant_id = ? AND expires_at > ?
 		ORDER BY id DESC`, identity.UserID, identity.TenantID, ts(time.Now().UTC()))
@@ -35,11 +35,8 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) error {
 	out := make([]userSession, 0)
 	for rows.Next() {
 		var item userSession
-		if err := rows.Scan(&item.ID, &item.CreatedAt, &item.ExpiresAt); err != nil {
-			return err
-		}
 		var storedHash string
-		if err := s.db.QueryRow(`SELECT token_hash FROM sessions WHERE id = ?`, item.ID).Scan(&storedHash); err != nil {
+		if err := rows.Scan(&item.ID, &item.CreatedAt, &item.ExpiresAt, &storedHash); err != nil {
 			return err
 		}
 		item.Current = storedHash == currentHash
