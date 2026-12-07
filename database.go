@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	_ "github.com/lib/pq"
 )
@@ -123,14 +126,69 @@ func databaseDialect(q dbtx) string {
 	}
 }
 
+type dbPoolConfig struct {
+	maxOpen int
+	maxIdle int
+	connMaxLifetime time.Duration
+	connMaxIdleTime time.Duration
+}
+
+// runtimeDBPoolConfig is deliberately conservative by default. When running
+// multiple API replicas, maxOpen is a per-replica limit and must be budgeted
+// against the database provider's total connection allowance.
+func runtimeDBPoolConfig(lookup func(string) string) (dbPoolConfig, error) {
+	maxOpen, err := positiveEnvInt(lookup, "DB_MAX_OPEN_CONNS", 10, 500)
+	if err != nil { return dbPoolConfig{}, err }
+	maxIdle, err := nonNegativeEnvInt(lookup, "DB_MAX_IDLE_CONNS", min(5, maxOpen), maxOpen)
+	if err != nil { return dbPoolConfig{}, err }
+	lifetime, err := positiveEnvDuration(lookup, "DB_CONN_MAX_LIFETIME", 30*time.Minute)
+	if err != nil { return dbPoolConfig{}, err }
+	idleTime, err := positiveEnvDuration(lookup, "DB_CONN_MAX_IDLE_TIME", 5*time.Minute)
+	if err != nil { return dbPoolConfig{}, err }
+	return dbPoolConfig{maxOpen: maxOpen, maxIdle: maxIdle, connMaxLifetime: lifetime, connMaxIdleTime: idleTime}, nil
+}
+
+func positiveEnvInt(lookup func(string) string, key string, fallback, maxValue int) (int, error) {
+	raw := strings.TrimSpace(lookup(key))
+	if raw == "" { return fallback, nil }
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 || value > maxValue {
+		return 0, fmt.Errorf("%s must be an integer between 1 and %d", key, maxValue)
+	}
+	return value, nil
+}
+
+func nonNegativeEnvInt(lookup func(string) string, key string, fallback, maxValue int) (int, error) {
+	raw := strings.TrimSpace(lookup(key))
+	if raw == "" { return fallback, nil }
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 || value > maxValue {
+		return 0, fmt.Errorf("%s must be an integer between 0 and %d", key, maxValue)
+	}
+	return value, nil
+}
+
+func positiveEnvDuration(lookup func(string) string, key string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(lookup(key))
+	if raw == "" { return fallback, nil }
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("%s must be a positive Go duration such as 30m or 5m", key)
+	}
+	return value, nil
+}
+
 func openRuntimeDB(path string) (*database, error) {
 	if dsn := strings.TrimSpace(getenv("DATABASE_URL", "")); dsn != "" {
+		pool, err := runtimeDBPoolConfig(os.Getenv)
+		if err != nil { return nil, err }
 		db, err := sql.Open("postgres", dsn)
 		if err != nil { return nil, err }
-		db.SetMaxOpenConns(10)
-		db.SetMaxIdleConns(5)
-		db.SetConnMaxLifetime(30 * 60 * 1e9)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*1e9)
+		db.SetMaxOpenConns(pool.maxOpen)
+		db.SetMaxIdleConns(pool.maxIdle)
+		db.SetConnMaxLifetime(pool.connMaxLifetime)
+		db.SetConnMaxIdleTime(pool.connMaxIdleTime)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
 			db.Close()
