@@ -58,7 +58,7 @@ func TestStockTransferCannotDispatchMoreThanAvailable(t *testing.T) {
 	var tr StockTransfer
 	c.expect(201,"POST","/stock/transfers",m{"from_branch_id":a.ID,"to_branch_id":b.ID,"product_id":p.ID,"quantity":2},&tr)
 	c.expect(200,"POST","/stock/transfers/"+itoa(tr.ID)+"/approve",nil,&tr)
-	c.expect(200,"POST","/stock/adjust",m{"branch_id":a.ID,"product_id":p.ID,"quantity_change":-1,"note":"Sale before dispatch"},nil)
+	c.expect(201,"POST","/stock/adjust",m{"branch_id":a.ID,"product_id":p.ID,"quantity_change":-1,"note":"Sale before dispatch"},nil)
 	c.expect(409,"POST","/stock/transfers/"+itoa(tr.ID)+"/dispatch",nil,nil)
 	c.expect(200,"GET","/stock/transfers/"+itoa(tr.ID),nil,nil)
 }
