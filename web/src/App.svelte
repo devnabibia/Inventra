@@ -1144,7 +1144,7 @@
               <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
               <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
               {#if posBranchLowStock.length}
-                <div class="pos-stock-alert"><strong>{posBranchLowStock.length} low-stock item(s)</strong><span>Review replenishment in Reports</span></div>
+                <button type="button" class="pos-stock-alert" onclick={() => view = 'alerts'} aria-label="Open stock alerts for this branch"><strong>{posBranchLowStock.length} low-stock item(s)</strong><span>Open stock alerts →</span></button>
               {/if}
               {#if posQuickProducts.length && !posSearch.trim() && posCategory === 'all'}
                 <div class="pos-quick-picks"><span>Quick picks</span>{#each posQuickProducts as product}<button type="button" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>{product.name} <b>{money(product.unit_price)}</b></button>{/each}</div>
