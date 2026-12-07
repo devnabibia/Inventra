@@ -33,7 +33,23 @@
   let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
   let stocktakeCounts = [];
   let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
-  let purchaseOrderForm = { supplier_id: '', branch_id: '', product_id: '', quantity: 1, unit_cost: '' };
+  let purchaseOrderForm = { supplier_id: '', branch_id: '', notes: '' };
+  let purchaseOrderItems = [{ product_id: '', quantity: 1, unit_cost: '' }];
+  let purchaseOrderSearch = '';
+  let purchaseOrderStatus = 'all';
+  let receivingOrder = null;
+  let receiveQuantities = {};
+  $: filteredPurchaseOrders = purchaseOrders.filter(order => {
+    const q = purchaseOrderSearch.trim().toLowerCase();
+    const matchesQuery = !q || [order.order_number, order.supplier_name, order.branch_name].some(value => String(value || '').toLowerCase().includes(q));
+    return matchesQuery && (purchaseOrderStatus === 'all' || order.status === purchaseOrderStatus);
+  });
+  $: purchaseOrderMetrics = {
+    open: purchaseOrders.filter(order => ['ordered', 'partially_received'].includes(order.status)).length,
+    drafts: purchaseOrders.filter(order => order.status === 'draft').length,
+    received: purchaseOrders.filter(order => order.status === 'received').length,
+    value: purchaseOrders.filter(order => order.status !== 'cancelled').reduce((sum, order) => sum + Number(order.subtotal || 0), 0)
+  };
   let stock = [];
   let sales = [];
   let posHistorySearch = '';
@@ -385,7 +401,7 @@
       purchaseOrders = orderRows || [];
       if (!purchaseOrderForm.supplier_id && suppliers.some(item => item.is_active)) purchaseOrderForm.supplier_id = String(suppliers.find(item => item.is_active).id);
       if (!purchaseOrderForm.branch_id && branches.length) purchaseOrderForm.branch_id = String(branches[0].id);
-      if (!purchaseOrderForm.product_id && products.length) purchaseOrderForm.product_id = String(products[0].id);
+      if (purchaseOrderItems.length === 1 && !purchaseOrderItems[0].product_id && products.length) purchaseOrderItems[0].product_id = String(products[0].id);
     } catch (err) { error = err.message; }
   }
 
@@ -405,10 +421,12 @@
     try {
       const order = await api('/purchase-orders', { method: 'POST', body: JSON.stringify({
         supplier_id: Number(purchaseOrderForm.supplier_id), branch_id: Number(purchaseOrderForm.branch_id),
-        items: [{ product_id: Number(purchaseOrderForm.product_id), quantity: Number(purchaseOrderForm.quantity), unit_cost: Number(purchaseOrderForm.unit_cost) }]
+        notes: purchaseOrderForm.notes.trim() || undefined,
+        items: purchaseOrderItems.map(line => ({ product_id: Number(line.product_id), quantity: Number(line.quantity), unit_cost: Number(line.unit_cost) }))
       }) });
       notice = `Purchase order ${order.order_number} created as a draft.`;
-      purchaseOrderForm = { ...purchaseOrderForm, quantity: 1, unit_cost: '' };
+      purchaseOrderForm = { ...purchaseOrderForm, notes: '' };
+      purchaseOrderItems = [{ product_id: products[0]?.id ? String(products[0].id) : '', quantity: 1, unit_cost: '' }];
       await loadPurchasing();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -421,14 +439,28 @@
     finally { busy = false; }
   }
 
-  async function receivePurchaseOrder(order) {
-    const lines = order.items.filter(item => item.quantity_ordered > item.quantity_received).map(item => ({ item_id: item.id, quantity: item.quantity_ordered - item.quantity_received }));
-    if (!lines.length) return;
-    if (!confirm(`Receive all ${lines.reduce((n, line) => n + line.quantity, 0)} outstanding units for ${order.order_number} into ${order.branch_name}?`)) return;
+  function addPurchaseOrderLine() {
+    purchaseOrderItems = [...purchaseOrderItems, { product_id: products[0]?.id ? String(products[0].id) : '', quantity: 1, unit_cost: '' }];
+  }
+
+  function removePurchaseOrderLine(index) {
+    if (purchaseOrderItems.length > 1) purchaseOrderItems = purchaseOrderItems.filter((_, i) => i !== index);
+  }
+
+  function beginReceivePurchaseOrder(order) {
+    receivingOrder = order;
+    receiveQuantities = Object.fromEntries(order.items.map(item => [item.id, 0]));
+  }
+
+  async function receivePurchaseOrder() {
+    if (!receivingOrder) return;
+    const lines = receivingOrder.items.map(item => ({ item_id: item.id, quantity: Number(receiveQuantities[item.id] || 0), outstanding: item.quantity_ordered - item.quantity_received })).filter(line => line.quantity > 0).map(({ item_id, quantity }) => ({ item_id, quantity }));
+    if (!lines.length) { error = 'Enter at least one quantity to receive.'; return; }
     busy = true; error = ''; notice = '';
     try {
-      const updated = await api(`/purchase-orders/${order.id}/receive`, { method: 'POST', body: JSON.stringify({ reference: order.order_number, note: 'Goods received against purchase order', items: lines }) });
-      notice = `Goods received. ${updated.order_number} is now ${updated.status.replace('_', ' ')}.`;
+      const updated = await api('/purchase-orders/' + receivingOrder.id + '/receive', { method: 'POST', body: JSON.stringify({ reference: receivingOrder.order_number, note: 'Goods received against purchase order', items: lines }) });
+      notice = 'Delivery recorded. ' + updated.order_number + ' is now ' + updated.status.replace('_', ' ') + '.';
+      receivingOrder = null; receiveQuantities = {};
       await loadPurchasing(); await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -1109,9 +1141,16 @@
                 <form class="form-stack compact" onsubmit={createPurchaseOrder}>
                   <label>Supplier<select bind:value={purchaseOrderForm.supplier_id} required><option value="">Choose supplier</option>{#each suppliers.filter(item => item.is_active) as supplier}<option value={supplier.id}>{supplier.name}</option>{/each}</select></label>
                   <label>Receive at branch<select bind:value={purchaseOrderForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
-                  <label>Product<select bind:value={purchaseOrderForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
-                  <div class="field-row"><label>Quantity<input type="number" min="1" max="10000000" step="1" bind:value={purchaseOrderForm.quantity} required /></label><label>Unit cost (KES)<input type="number" min="0" step="0.01" bind:value={purchaseOrderForm.unit_cost} required /></label></div>
-                  <button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length}>Create draft order →</button>
+                  <div class="purchase-lines-heading"><strong>Order items</strong><button type="button" class="text-button" onclick={addPurchaseOrderLine} disabled={!products.length}>+ Add item</button></div>
+                  {#each purchaseOrderItems as line, i}
+                    <div class="purchase-line">
+                      <label>Product<select bind:value={line.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
+                      <div class="field-row"><label>Quantity<input type="number" min="1" max="10000000" step="1" bind:value={line.quantity} required /></label><label>Unit cost (KES)<input type="number" min="0" step="0.01" bind:value={line.unit_cost} required /></label></div>
+                      {#if purchaseOrderItems.length > 1}<button type="button" class="text-button danger-text" onclick={() => removePurchaseOrderLine(i)}>Remove item</button>{/if}
+                    </div>
+                  {/each}
+                  <label>Order notes (optional)<textarea bind:value={purchaseOrderForm.notes} rows="2" placeholder="Delivery date, terms or reference"></textarea></label>
+                  <button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length || purchaseOrderItems.some(line => !line.product_id || Number(line.quantity) < 1 || line.unit_cost === '')}>Create draft order →</button>
                 </form>
               {:else}<p class="muted">Only owners and managers can create purchase orders.</p>{/if}
             </article>
@@ -1124,13 +1163,29 @@
               </tbody></table></div>
             {:else}<div class="empty-state small"><strong>No suppliers yet</strong><p>Add a supplier before creating a purchase order.</p></div>{/if}
           </section>
+          <section class="metric-grid purchase-metrics">
+            <article class="metric-card"><div class="metric-top">Awaiting delivery<span class="metric-icon orange">◷</span></div><strong>{purchaseOrderMetrics.open}</strong><small>Orders awaiting or part-way through receiving</small></article>
+            <article class="metric-card"><div class="metric-top">Draft orders<span class="metric-icon violet">▤</span></div><strong>{purchaseOrderMetrics.drafts}</strong><small>Not yet submitted to suppliers</small></article>
+            <article class="metric-card"><div class="metric-top">Fully received<span class="metric-icon green">✓</span></div><strong>{purchaseOrderMetrics.received}</strong><small>Completed deliveries</small></article>
+            <article class="metric-card"><div class="metric-top">Order value<span class="metric-icon blue">KES</span></div><strong>{money(purchaseOrderMetrics.value)}</strong><small>Excludes cancelled orders</small></article>
+          </section>
           <section class="panel">
-            <div class="panel-heading"><div><h3>Purchase orders</h3><p>{purchaseOrders.length} orders · Goods received here update stock automatically.</p></div></div>
-            {#if purchaseOrders.length}
+            <div class="panel-heading"><div><h3>Purchase orders</h3><p>{filteredPurchaseOrders.length} shown of {purchaseOrders.length} orders · Receipts update branch stock automatically.</p></div><button class="btn secondary" onclick={loadPurchasing}>↻ Refresh</button></div>
+            <div class="purchase-filters"><input aria-label="Search purchase orders" bind:value={purchaseOrderSearch} placeholder="Search order, supplier or branch" /><select aria-label="Filter purchase order status" bind:value={purchaseOrderStatus}><option value="all">All statuses</option><option value="draft">Draft</option><option value="ordered">Ordered</option><option value="partially_received">Partially received</option><option value="received">Received</option><option value="cancelled">Cancelled</option></select></div>
+            {#if receivingOrder}
+              <div class="receive-panel">
+                <div class="panel-heading"><div><h3>Record delivery · {receivingOrder.order_number}</h3><p>{receivingOrder.supplier_name} · Delivering to {receivingOrder.branch_name}. Enter only the quantities physically received now.</p></div><button class="text-button" type="button" onclick={() => receivingOrder = null}>Close</button></div>
+                <div class="table-wrap"><table><thead><tr><th>Product</th><th class="right">Outstanding</th><th class="right">Receive now</th></tr></thead><tbody>
+                  {#each receivingOrder.items as item}<tr><td class="strong">{item.product_name}<small class="sub-cell">{item.sku}</small></td><td class="right">{item.quantity_ordered - item.quantity_received}</td><td class="right"><input class="receive-quantity" aria-label="Quantity received" type="number" min="0" max={item.quantity_ordered - item.quantity_received} step="1" bind:value={receiveQuantities[item.id]} /></td></tr>{/each}
+                </tbody></table></div>
+                <div class="receive-actions"><span class="muted">Leave a line at 0 if it was not delivered.</span><button class="btn primary" disabled={busy || !receivingOrder.items.some(item => Number(receiveQuantities[item.id] || 0) > 0 && Number(receiveQuantities[item.id]) <= item.quantity_ordered - item.quantity_received)} onclick={receivePurchaseOrder}>Save goods received →</button></div>
+              </div>
+            {/if}
+            {#if filteredPurchaseOrders.length}
               <div class="table-wrap"><table><thead><tr><th>Order</th><th>Supplier / branch</th><th>Items</th><th class="right">Subtotal</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-                {#each purchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => receivePurchaseOrder(order)}>Receive outstanding</button>{:else}—{/if}</div></td></tr>{/each}
+                {#each filteredPurchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class:warning={order.status === 'partially_received' || order.status === 'ordered'} class:muted-status={order.status === 'draft' || order.status === 'cancelled'} class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => beginReceivePurchaseOrder(order)}>Record delivery</button>{:else}—{/if}</div></td></tr>{/each}
               </tbody></table></div>
-            {:else}<div class="empty-state small"><strong>No purchase orders yet</strong><p>Create a draft order to begin tracking supplier deliveries.</p></div>{/if}
+            {:else}<div class="empty-state small"><strong>{purchaseOrders.length ? 'No matching orders' : 'No purchase orders yet'}</strong><p>{purchaseOrders.length ? 'Try a different search or status filter.' : 'Create a draft order to begin tracking supplier deliveries.'}</p></div>{/if}
           </section>
         {:else if view === 'stocktakes'}
           <div class="page-heading"><div><span class="eyebrow">INVENTORY ACCURACY</span><h1>Physical stocktake</h1><p>Count what is physically on your shelves and reconcile the ledger with a traceable adjustment.</p></div><button class="btn secondary" onclick={loadStocktakes}>↻ Refresh stocktakes</button></div>
