@@ -20,6 +20,7 @@ From the repository root:
 cd web
 npm install
 $env:VITE_API_BASE_URL = "https://inventra-api-ik25.onrender.com"
+npm run desktop:icons
 npm run desktop:dev
 ```
 
@@ -27,6 +28,7 @@ To build a Windows installer:
 
 ```powershell
 $env:VITE_API_BASE_URL = "https://inventra-api-ik25.onrender.com"
+npm run desktop:icons
 npm run desktop:build
 ```
 
