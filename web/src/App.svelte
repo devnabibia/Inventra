@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { mountReactInsights } from './react-insights';
+  import PlatformAdmin from './components/PlatformAdmin.svelte';
   import { queueSale, queuedSales, updateQueuedSale, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
@@ -74,6 +75,7 @@
   let sessions = [];
   let teamForm = { email: '', role: 'staff' };
   let memberships = [];
+  let isPlatformAdmin = false;
   let branchForm = { code: '', name: '', address: '' };
   let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
@@ -145,6 +147,7 @@
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'team', label: 'Team', icon: '♙' },
+    { id: 'platform', label: 'Platform admin', icon: '⚙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
     { id: 'sessions', label: 'Sessions', icon: '⌁' },
@@ -194,6 +197,11 @@
     }
   }
 
+  async function loadPlatformAccess() {
+    try { await api('/platform/me'); isPlatformAdmin = true; }
+    catch { isPlatformAdmin = false; if (view === 'platform') view = 'overview'; }
+  }
+
   async function loadMemberships() {
     try { memberships = await api('/auth/memberships') || []; }
     catch (err) { error = err.message; }
@@ -208,6 +216,7 @@
       token = result.token; user = result.user;
       localStorage.setItem('touchin_token', token);
       localStorage.setItem('touchin_user', JSON.stringify(user));
+      await loadPlatformAccess();
       view = 'overview';
       posCart = []; posShift = null; lastReceipt = null;
       activeCustomer = null; customerSales = []; customers = [];
@@ -349,6 +358,7 @@
       authForm.password = '';
       authConfirmPassword = '';
       view = 'overview';
+      await loadPlatformAccess();
       notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
       await loadMemberships();
       await loadPaymentConfig();
@@ -367,7 +377,7 @@
     } catch {
       // Clear the local session even if the server cannot be reached; its token will expire naturally.
     } finally {
-      token = ''; user = null; view = 'overview';
+      token = ''; user = null; isPlatformAdmin = false; view = 'overview';
       localStorage.removeItem('touchin_token'); localStorage.removeItem('touchin_user');
       branches = []; products = []; stock = []; sales = []; customers = [];
       suppliers = []; purchaseOrders = []; stocktakes = []; expenses = []; stockTransfers = []; receivingTransfer = null;
@@ -1054,7 +1064,7 @@
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
-      loadMemberships().then(loadPaymentConfig).then(refreshData).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
+      loadPlatformAccess().then(loadMemberships).then(loadPaymentConfig).then(refreshData).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
     return () => window.removeEventListener('online', onlineHandler);
   });
@@ -1110,7 +1120,7 @@
       <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav>
-        {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)) as item}
+        {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
           <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
         {/each}
       </nav>
@@ -1132,7 +1142,9 @@
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
         {#if notice}<div class="alert success">{notice}<button onclick={() => notice = ''}>×</button></div>{/if}
-        {#if view === 'overview'}
+        {#if view === 'platform' && isPlatformAdmin}
+          <PlatformAdmin apiBase={API_BASE} {token} />
+        {:else if view === 'overview'}
           <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>A clear view of today's activity and your business performance.</p></div><button class="btn secondary" onclick={refreshData} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh overview'}</button></div>
           <section class="metric-grid overview-metrics">
             <article class="metric-card"><div class="metric-top"><span>Today's revenue</span><span class="metric-icon green">↗</span></div><strong>{money(posTodayRevenue)}</strong><small>Completed sales today</small></article>
