@@ -78,7 +78,8 @@ func TestFullFlow(t *testing.T) {
 
 	c.expect(201, "POST", "/products", m{"sku": "A1", "name": "Widget", "unit_price": 10.10,
 		"cost_price": 6.05, "reorder_level": 5}, &prod)
-	c.expect(409, "POST", "/products", m{"sku": "A1", "name": "Dup", "unit_price": 1}, nil)
+	c.expect(409, "POST", "/products", m{"sku": "A1", "name": "Widget", "unit_price": 1}, nil)
+	c.expect(201, "POST", "/products", m{"sku": "A1", "name": "Different Widget", "unit_price": 1}, nil)
 	if prod.UnitPrice != 10.10 || prod.CostPrice != 6.05 {
 		t.Fatalf("price round-trip wrong: %+v", prod)
 	}
