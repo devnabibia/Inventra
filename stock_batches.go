@@ -106,7 +106,7 @@ func (s *Server) receiveStockBatch(w http.ResponseWriter, r *http.Request) error
 			if strings.Contains(strings.ToLower(err.Error()),"unique") || strings.Contains(strings.ToLower(err.Error()),"duplicate") { return errf(409,"batch number already exists for this product and branch") }
 			return err
 		}
-		movementID,err = changeStock(tx,tenant,in.BranchID,in.ProductID,in.Quantity,"receive","BATCH-"+in.BatchNumber,in.Notes)
+		movementID,err = changeStock(tx,tenant,in.BranchID,in.ProductID,in.Quantity,"batch_receive","BATCH-"+in.BatchNumber,in.Notes)
 		return err
 	})
 	if err != nil { return err }
