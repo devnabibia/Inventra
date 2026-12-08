@@ -642,3 +642,22 @@ input:focus, select:focus, textarea:focus {
 .platform-loading{padding:24px;color:#718096;font-size:12px}
 @media(max-width:900px){.platform-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.platform-admin{gap:14px}.platform-users-heading{align-items:stretch;flex-direction:column}.platform-search{width:100%}.platform-metrics{gap:8px}}
+
+/* Make sign-out obvious on desktop and mobile without hiding account identity. */
+.signout-button{
+  min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:9px;
+  padding:0 13px;border:1px solid #f0dada;border-radius:9px;background:#fff8f7;color:#b54740;
+  font-size:11px;font-weight:700;white-space:nowrap;transition:background .15s,border-color .15s,transform .15s;
+}
+.signout-button:hover{background:#fff0ee;border-color:#e9bdb9}
+.signout-button:focus-visible{outline:3px solid #d9484155;outline-offset:2px}
+.signout-button>span{font-size:15px;line-height:1}
+.sidebar-signout{width:100%;margin-top:10px}
+.topbar-signout{height:34px;min-height:34px;margin-left:5px}
+@media(max-width:900px){.sidebar-signout{display:none}.profile{justify-content:flex-start}}
+@media(max-width:620px){
+  .topbar{padding:0 10px}.top-actions{gap:5px}
+  .topbar-signout{height:32px;min-height:32px;padding:0 9px;margin-left:0;font-size:10px}
+  .topbar-signout>span{font-size:13px}.workspace-switch{max-width:118px}
+}
+
