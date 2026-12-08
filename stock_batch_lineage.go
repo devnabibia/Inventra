@@ -132,7 +132,7 @@ func receiveTransferBatchAllocations(q dbtx, tenant, transferID, toBranch, produ
 		ORDER BY CASE WHEN b.expiry_date IS NULL THEN 1 ELSE 0 END,b.expiry_date,b.received_at,b.id`,
 		tenant,transferID)
 	if err!=nil{return 0,err}
-	type allocation struct{id,source,dest,available int64;number string;expiry sql.NullString;supplier sql.NullInt64}
+	type allocation struct{id,source,available int64;dest sql.NullInt64;number string;expiry sql.NullString;supplier sql.NullInt64}
 	allocs:=make([]allocation,0)
 	for rows.Next(){var a allocation;if err:=rows.Scan(&a.id,&a.source,&a.dest,&a.available,&a.number,&a.expiry,&a.supplier);err!=nil{rows.Close();return 0,err};allocs=append(allocs,a)}
 	if err:=rows.Err();err!=nil{rows.Close();return 0,err};rows.Close()
@@ -142,7 +142,7 @@ func receiveTransferBatchAllocations(q dbtx, tenant, transferID, toBranch, produ
 		take:=a.available;if take>remaining{take=remaining}
 		now:=ts(time.Now())
 		var destID int64
-		if a.dest==0 {
+		if !a.dest.Valid {
 			var expiry any
 			if a.expiry.Valid { expiry=a.expiry.String }
 			var supplier any
@@ -152,7 +152,7 @@ func receiveTransferBatchAllocations(q dbtx, tenant, transferID, toBranch, produ
 				VALUES(?,?,?,?,?,?,?,?,?,?,?)`,tenant,toBranch,product,supplier,a.number,take,take,now,expiry,"Transferred from "+reference,now)
 			if err!=nil{return quantity-remaining,err}
 		} else {
-			destID=a.dest
+			destID=a.dest.Int64
 			if _,err=q.Exec(`UPDATE stock_batches SET quantity_received=quantity_received+?,quantity_remaining=quantity_remaining+?
 				WHERE tenant_id=? AND id=?`,take,take,tenant,destID);err!=nil{return quantity-remaining,err}
 		}
