@@ -621,3 +621,24 @@ input:focus, select:focus, textarea:focus {
 .purchase-order-submit{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px}
 .purchase-order-submit>span{color:#718096;font-size:11px;font-weight:600}
 @media(max-width:760px){.purchase-lines-toolbar{flex-direction:column}.purchase-line-actions{justify-content:flex-start;width:100%}.purchase-order-submit{align-items:stretch;flex-direction:column}.purchase-order-submit .btn{width:100%}}
+
+
+/* Platform administration workspace */
+.platform-admin{display:grid;gap:18px}
+.platform-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.platform-metrics .metric-card{min-width:0}
+.platform-business-panel,.platform-users-panel{min-width:0}
+.platform-users-heading{align-items:center;gap:14px}
+.platform-search{width:min(280px,100%);height:38px;font-size:11px}
+.platform-admin .table-wrap{overflow-x:auto}
+.platform-admin table{min-width:680px}
+.platform-admin .sub-cell{display:block;margin-top:4px;color:#94a0b1;font-size:10px;font-weight:400}
+.platform-admin .status-pill.success{background:#eaf8ef;color:#16744e}
+.platform-admin .status-pill.warning{background:#fff5e6;color:#a96b18}
+.platform-admin .btn.compact{min-height:32px;padding:0 10px;font-size:10px}
+.platform-admin .btn.compact.danger{border:1px solid #f0d5d2;background:#fff5f4;color:#b54740}
+.platform-admin .btn.compact.danger:hover{background:#feeceb}
+.platform-admin-note{margin:0;color:#8793a4;font-size:10px;line-height:1.6}
+.platform-loading{padding:24px;color:#718096;font-size:12px}
+@media(max-width:900px){.platform-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.platform-admin{gap:14px}.platform-users-heading{align-items:stretch;flex-direction:column}.platform-search{width:100%}.platform-metrics{gap:8px}}
