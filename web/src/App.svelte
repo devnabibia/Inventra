@@ -235,6 +235,7 @@
       await loadMemberships();
       await refreshData();
       await loadStockTransfers();
+      await loadStockBatches();
       await loadCurrentShift();
     } catch (err) { error = err.message; await loadMemberships(); }
     finally { busy = false; }
@@ -1200,7 +1201,7 @@
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
-      loadPlatformAccess().then(loadMemberships).then(loadPaymentConfig).then(refreshData).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
+      loadPlatformAccess().then(loadMemberships).then(loadPaymentConfig).then(refreshData).then(loadStockBatches).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
     return () => window.removeEventListener('online', onlineHandler);
   });
