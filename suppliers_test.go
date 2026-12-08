@@ -57,7 +57,20 @@ func TestSupplierPurchaseOrderReceivingLifecycle(t *testing.T) {
 	if order.Status!="draft" || order.Subtotal!=27.5 || len(order.Items)!=1 { t.Fatalf("unexpected draft PO: %+v",order) }
 	if order.Items[0].QuantityReceived!=0 { t.Fatalf("new PO has received quantity: %+v",order.Items[0]) }
 
+	// Draft orders can be edited without changing their identity or receiving stock.
+	c.expect(200, "PATCH", "/purchase-orders/"+itoa(order.ID), m{
+		"supplier_id": supplier.ID, "branch_id": branch.ID, "notes": "Updated delivery terms",
+		"items": []m{{"product_id": product.ID, "quantity": 10, "unit_cost": 3.00}},
+	}, &order)
+	if order.Status != "draft" || order.Notes == nil || *order.Notes != "Updated delivery terms" || order.Subtotal != 30 || order.Items[0].QuantityOrdered != 10 {
+		t.Fatalf("draft purchase order edit was not persisted: %+v", order)
+	}
+
 	c.expect(200,"POST","/purchase-orders/"+itoa(order.ID)+"/submit",nil,&order)
+	c.expect(409, "PATCH", "/purchase-orders/"+itoa(order.ID), m{
+		"supplier_id": supplier.ID, "branch_id": branch.ID,
+		"items": []m{{"product_id": product.ID, "quantity": 10, "unit_cost": 3}},
+	}, nil)
 	if order.Status!="ordered" { t.Fatalf("submit status=%s",order.Status) }
 	c.expect(409,"POST","/purchase-orders/"+itoa(order.ID)+"/submit",nil,nil)
 
