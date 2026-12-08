@@ -491,6 +491,13 @@ func TestStockBatchLineageAcrossReturnsAndTransfers(t *testing.T) {
 	if len(sourceLots)!=1 || sourceLots[0].BatchNumber!="ORIGINAL-LOT" || sourceLots[0].QuantityRemaining!=7 || sourceLots[0].ExpiryDate==nil || *sourceLots[0].ExpiryDate!=expiry {
 		t.Fatalf("return did not restore original lot: %+v",sourceLots)
 	}
+	var voidedSale Sale
+	c.expect(201,"POST","/sales",m{"branch_id":source.ID,"items":[]m{{"product_id":product.ID,"quantity":1}}},&voidedSale)
+	c.expect(200,"POST","/sales/"+itoa(voidedSale.ID)+"/void",nil,&voidedSale)
+	c.expect(200,"GET","/stock/batches?branch_id="+itoa(source.ID)+"&product_id="+itoa(product.ID),nil,&sourceLots)
+	if len(sourceLots)!=1 || sourceLots[0].BatchNumber!="ORIGINAL-LOT" || sourceLots[0].QuantityRemaining!=7 {
+		t.Fatalf("void did not restore original lot: %+v",sourceLots)
+	}
 
 	var transfer StockTransfer
 	c.expect(201,"POST","/stock/transfers",m{
