@@ -14,6 +14,22 @@ func TestSupplierPurchaseOrderReceivingLifecycle(t *testing.T) {
 	c.expect(201, "POST", "/suppliers", m{"name":"Tea Wholesalers","phone":"0700000000"}, &supplier)
 	if supplier.Name != "Tea Wholesalers" || !supplier.IsActive { t.Fatalf("unexpected supplier: %+v", supplier) }
 
+	// Supplier records can be edited and safely deactivated/reactivated.
+	c.expect(200, "PATCH", "/suppliers/"+itoa(supplier.ID), m{
+		"phone": "0712345678", "address": "Nakuru", "contact_name": "Jane",
+	}, &supplier)
+	if supplier.Phone == nil || *supplier.Phone != "0712345678" || supplier.Address == nil || *supplier.Address != "Nakuru" || supplier.ContactName == nil || *supplier.ContactName != "Jane" {
+		t.Fatalf("supplier update was not persisted: %+v", supplier)
+	}
+	c.expect(200, "PATCH", "/suppliers/"+itoa(supplier.ID), m{"is_active": false}, &supplier)
+	if supplier.IsActive { t.Fatal("supplier should be inactive after deactivation") }
+	c.expect(409, "POST", "/purchase-orders", m{
+		"supplier_id": supplier.ID, "branch_id": branch.ID,
+		"items": []m{{"product_id": product.ID, "quantity": 1, "unit_cost": 2}},
+	}, nil)
+	c.expect(200, "PATCH", "/suppliers/"+itoa(supplier.ID), m{"is_active": true}, &supplier)
+	if !supplier.IsActive { t.Fatal("supplier should be active after reactivation") }
+
 	// A single purchase order must support more than ten distinct products.
 	manyLines := make([]m, 0, 12)
 	for i := 1; i <= 12; i++ {
