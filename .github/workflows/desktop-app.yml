@@ -68,6 +68,70 @@ jobs:
       - name: Install frontend and Tauri dependencies
         run: npm install
 
+      - name: Generate Inventra application icons
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const zlib = require('node:zlib');
+          const size = 1024;
+          const rgba = Buffer.alloc(size * size * 4);
+          const navy = [16, 35, 63, 255];
+          const mint = [93, 224, 190, 255];
+          const white = [244, 248, 252, 255];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              const i = (y * size + x) * 4;
+              const inset = x < 36 || y < 36 || x >= size - 36 || y >= size - 36;
+              const color = navy;
+              rgba[i] = color[0]; rgba[i+1] = color[1];
+              rgba[i+2] = color[2]; rgba[i+3] = color[3];
+              if (inset) rgba[i+3] = 0;
+            }
+          }
+          function rect(x0,y0,x1,y1,c) {
+            for (let y=y0; y<y1; y++) for (let x=x0; x<x1; x++) {
+              const i=(y*size+x)*4;
+              rgba[i]=c[0]; rgba[i+1]=c[1]; rgba[i+2]=c[2]; rgba[i+3]=c[3];
+            }
+          }
+          // A simple, crisp warehouse/letter-I mark.
+          rect(260, 250, 764, 350, mint);
+          rect(330, 350, 430, 710, white);
+          rect(594, 350, 694, 710, white);
+          rect(330, 710, 694, 790, mint);
+          function crc32(buf) {
+            let c = 0xffffffff;
+            for (const b of buf) {
+              c ^= b;
+              for (let k=0;k<8;k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+            }
+            return (c ^ 0xffffffff) >>> 0;
+          }
+          function chunk(type,data) {
+            const t=Buffer.from(type);
+            const len=Buffer.alloc(4); len.writeUInt32BE(data.length);
+            const crc=Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t,data])));
+            return Buffer.concat([len,t,data,crc]);
+          }
+          const scan=Buffer.alloc((size*4+1)*size);
+          for(let y=0;y<size;y++) {
+            const row=y*(size*4+1);
+            scan[row]=0;
+            rgba.copy(scan,row+1,y*size*4,(y+1)*size*4);
+          }
+          const ihdr=Buffer.alloc(13);
+          ihdr.writeUInt32BE(size,0); ihdr.writeUInt32BE(size,4);
+          ihdr[8]=8; ihdr[9]=6;
+          const png=Buffer.concat([
+            Buffer.from([137,80,78,71,13,10,26,10]),
+            chunk('IHDR',ihdr), chunk('IDAT',zlib.deflateSync(scan,{level:9})),
+            chunk('IEND',Buffer.alloc(0))
+          ]);
+          fs.mkdirSync('src-tauri/icons',{recursive:true});
+          fs.writeFileSync('src-tauri/icons/icon.png',png);
+          NODE
+          npx tauri icon src-tauri/icons/icon.png --output src-tauri/icons
+
       - name: Build desktop installers
         run: npm run desktop:build
 
