@@ -13,7 +13,7 @@ import (
 // new positive movements are recorded as explicit non-expiring adjustment
 // lots, while issues consume existing lots in FEFO order.
 func syncStockBatches(q dbtx, tenantID, branchID, productID, delta int64, movementType, reference string, note *string, stockBefore int64) error {
-	if delta == 0 || movementType == "receive" {
+	if delta == 0 || movementType == "batch_receive" {
 		// "receive" is handled by the receiving endpoint, which creates the
 		// corresponding lot before updating aggregate stock.
 		return nil
