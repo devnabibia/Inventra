@@ -9,6 +9,8 @@
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
   const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  // Business-day calculations must use the device's local calendar, not UTC.
+  const localDateKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
   let token = localStorage.getItem('touchin_token') || '';
   let user = (() => { try { return JSON.parse(localStorage.getItem('touchin_user') || 'null'); } catch { localStorage.removeItem('touchin_user'); return null; } })();
@@ -30,7 +32,7 @@
   let activeCustomer = null;
   let expenses = [];
   let financialSummary = { revenue: 0, cost_of_goods: 0, gross_profit: 0, refunds: 0, expenses: 0, net_profit: 0, orders: 0, expense_count: 0 };
-  let expenseForm = { branch_id: '', category: 'Rent', description: '', amount: '', spent_at: new Date().toISOString().slice(0, 10) };
+  let expenseForm = { branch_id: '', category: 'Rent', description: '', amount: '', spent_at: localDateKey() };
   let purchaseOrders = [];
   let stocktakes = [];
   let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
@@ -65,7 +67,7 @@
   $: posTodayRevenue = posTodaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
   $: posTodayCash = posTodaySales.reduce((sum, sale) => sum + (sale.payments || []).filter(payment => payment.method === 'cash').reduce((subtotal, payment) => subtotal + Number(payment.amount || 0), 0), 0);
   $: posTodayMpesa = posTodaySales.reduce((sum, sale) => sum + (sale.payments || []).filter(payment => payment.method === 'mpesa').reduce((subtotal, payment) => subtotal + Number(payment.amount || 0), 0), 0);
-  $: posTodayExpenses = expenses.filter(expense => !expense.is_void && String(expense.spent_at || expense.created_at || '').slice(0, 10) === new Date().toISOString().slice(0, 10)).reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+  $: posTodayExpenses = expenses.filter(expense => !expense.is_void && String(expense.spent_at || expense.created_at || '').slice(0, 10) === localDateKey()).reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
   $: posTodayNetBeforeStockCost = posTodayRevenue - posTodayExpenses;
   let saleReturns = [];
   let returnForm = { sale_id: '', sale_item_id: '', quantity: 1, reason: '', refund_method: 'cash', restock: true };
