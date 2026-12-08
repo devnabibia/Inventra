@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS stock_batches (
   expiry_date DATE,
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP::text,
-  UNIQUE (tenant_id, branch_id, product_id, batch_number)
+  UNIQUE (tenant_id, branch_id, product_id, batch_number),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_batches_expiry
@@ -28,3 +30,6 @@ CREATE INDEX IF NOT EXISTS idx_stock_batches_product_branch
 CREATE INDEX IF NOT EXISTS idx_stock_batches_supplier
   ON stock_batches (tenant_id, supplier_id)
   WHERE supplier_id IS NOT NULL;
+
+-- Batch records contain tenant inventory data and must follow the same RLS boundary.
+ALTER TABLE stock_batches ENABLE ROW LEVEL SECURITY;
