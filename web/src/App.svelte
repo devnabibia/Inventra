@@ -85,6 +85,8 @@
   let branchForm = { code: '', name: '', address: '' };
   let productForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
+  let stockBatches = [];
+  let batchForm = { branch_id: '', product_id: '', batch_number: '', quantity: 1, expiry_date: '', notes: '' };
   let adjustStockForm = { branch_id: '', product_id: '', quantity_change: -1, note: '' };
   let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, notes: '' };
   let stockTransfers = [];
@@ -725,6 +727,26 @@
       notice = 'Stock adjustment recorded in the movement ledger.';
       adjustStockForm = { ...adjustStockForm, quantity_change: -1, note: '' };
       await refreshData();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function loadStockBatches() {
+    try { stockBatches = await api('/stock/batches?limit=500') || []; }
+    catch (err) { error = err.message; }
+  }
+
+  async function receiveStockBatch(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      await api('/stock/batches', { method: 'POST', body: JSON.stringify({
+        branch_id: Number(batchForm.branch_id), product_id: Number(batchForm.product_id),
+        batch_number: batchForm.batch_number.trim(), quantity: Number(batchForm.quantity),
+        expiry_date: batchForm.expiry_date || undefined, notes: batchForm.notes.trim() || undefined
+      }) });
+      notice = 'Batch received. Inventory balance and movement ledger updated.';
+      batchForm = { ...batchForm, batch_number: '', quantity: 1, expiry_date: '', notes: '' };
+      await Promise.all([loadStockBatches(), refreshData()]);
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -1396,6 +1418,32 @@
               {:else}<div class="empty-state small"><strong>{stockTransfers.length ? 'No matching transfers' : 'No transfers yet'}</strong><p>{stockTransfers.length ? 'Try another search or status.' : 'Create a transfer request when one branch needs stock from another.'}</p></div>{/if}
             </article>
             <article class="panel"><div class="panel-heading"><div><h3>Current stock</h3><p>{stock.length} branch-product balances</p></div></div>{#if stock.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>Branch ID</th><th class="right">Quantity</th><th>Status</th></tr></thead><tbody>{#each stock as item}<tr><td><strong>{item.product_name}</strong><small class="sub-cell">{item.sku}</small></td><td>{item.branch_id}</td><td class="right strong">{item.quantity}</td><td>{#if item.low_stock}<span class="status-pill warning">Low stock</span>{:else}<span class="status-pill">Healthy</span>{/if}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No stock balances</strong><p>Receive stock to populate this view.</p></div>{/if}</article>
+          </section>
+          <section class="content-grid management-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Receive a tracked batch</h3><p>Record a lot number and optional expiry date. The stock balance is updated atomically.</p></div></div>
+              <form class="form-stack compact" onsubmit={receiveStockBatch}>
+                <label>Branch<select bind:value={batchForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
+                <label>Product<select bind:value={batchForm.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
+                <label>Batch / lot number<input bind:value={batchForm.batch_number} maxlength="100" required placeholder="e.g. LOT-2026-001" /></label>
+                <label>Quantity received<input type="number" min="1" max="10000000" step="1" bind:value={batchForm.quantity} required /></label>
+                <label>Expiry date (optional)<input type="date" bind:value={batchForm.expiry_date} /></label>
+                <label>Notes<input bind:value={batchForm.notes} placeholder="Supplier delivery or storage notes" /></label>
+                <button class="btn primary" disabled={busy || !branches.length || !products.length}>Receive tracked batch <span>→</span></button>
+              </form>
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><h3>Batch & expiry register</h3><p>Tracked lots across your branches, ordered by earliest expiry.</p></div><button class="btn secondary" onclick={loadStockBatches}>↻ Refresh</button></div>
+              {#if stockBatches.length}
+                <div class="table-wrap"><table><thead><tr><th>Product / SKU</th><th>Branch</th><th>Batch</th><th>Remaining</th><th>Expiry</th></tr></thead><tbody>
+                  {#each stockBatches as batch}
+                    <tr><td class="strong">{batch.product_name}<small class="sub-cell">{batch.sku}</small></td><td>{branches.find(branch => Number(branch.id) === Number(batch.branch_id))?.name || batch.branch_id}</td><td>{batch.batch_number}</td><td class="right strong">{batch.quantity_remaining}</td><td>{#if batch.expiry_date}{batch.expiry_date}{:else}—{/if}</td></tr>
+                  {/each}
+                </tbody></table></div>
+              {:else}
+                <div class="empty-state small"><strong>No tracked batches loaded</strong><p>Refresh to load existing batches, or receive a tracked batch.</p><button class="btn secondary" onclick={loadStockBatches}>Load batches</button></div>
+              {/if}
+            </article>
           </section>
         {:else if view === 'purchasing'}
           <div class="page-heading"><div><span class="eyebrow">SUPPLIERS & PROCUREMENT</span><h1>Purchasing</h1><p>Create purchase orders, track deliveries and update branch stock from goods received.</p></div><button class="btn secondary" onclick={loadPurchasing}>↻ Refresh purchasing</button></div>
