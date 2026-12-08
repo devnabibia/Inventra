@@ -310,8 +310,11 @@ func splitCSV(value string) []string {
 }
 
 func (s *Server) corsMW(next http.Handler) http.Handler {
-	allowed := make(map[string]struct{}, len(s.corsOrigins))
+	allowed := make(map[string]struct{}, len(s.corsOrigins)+1)
 	for _, origin := range s.corsOrigins { allowed[origin] = struct{}{} }
+	// Capacitor's Android WebView serves bundled app content from this origin.
+	// Authentication and tenant authorization still apply to every API request.
+	allowed["https://localhost"] = struct{}{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if origin != "" {
