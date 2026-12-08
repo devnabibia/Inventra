@@ -43,7 +43,11 @@ func scanMovement(r *sql.Rows) (Movement, error) {
 func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref string, note *string) (int64, error) {
 	stockBefore := int64(0)
 	if delta < 0 {
-		err := q.QueryRow(`SELECT quantity FROM stock WHERE branch_id=? AND product_id=? AND tenant_id=?`, branchID, productID, tenantID).Scan(&stockBefore)
+		lock := ""
+		if databaseDialect(q) == "postgres" {
+			lock = " FOR UPDATE"
+		}
+		err := q.QueryRow(`SELECT quantity FROM stock WHERE branch_id=? AND product_id=? AND tenant_id=?`+lock, branchID, productID, tenantID).Scan(&stockBefore)
 		if err != nil {
 			if err == sql.ErrNoRows {
 				return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
