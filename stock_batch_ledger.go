@@ -19,6 +19,27 @@ func syncStockBatches(q dbtx, tenantID, branchID, productID, delta int64, moveme
 		return nil
 	}
 	if delta > 0 {
+		if movementType == "sale_return" || movementType == "void" {
+			return restoreBatchStock(q, tenantID, branchID, productID, delta, movementType, reference, note)
+		}
+		if movementType == "transfer_in" {
+			transferID, found, err := transferIDFromReference(q, tenantID, reference)
+			if err != nil { return err }
+			if found {
+				received, err := receiveTransferBatchAllocations(q, tenantID, transferID, branchID, productID, delta, reference)
+				if err != nil { return err }
+				if received < delta {
+					remaining := delta-received
+					now := ts(time.Now())
+					batchNumber := fmt.Sprintf("AUTO-%d", time.Now().UnixNano())
+					_, err = q.Exec(`INSERT INTO stock_batches
+						(tenant_id,branch_id,product_id,batch_number,quantity_received,quantity_remaining,received_at,notes,created_at)
+						VALUES(?,?,?,?,?,?,?,?,?)`,tenantID,branchID,productID,batchNumber,remaining,remaining,now,"Transferred legacy/untracked stock from "+reference,now)
+					return err
+				}
+				return nil
+			}
+		}
 		batchNote := "Automatically recorded from " + movementType + " movement"
 		if strings.TrimSpace(reference) != "" {
 			batchNote += " " + strings.TrimSpace(reference)
@@ -77,6 +98,12 @@ func syncStockBatches(q dbtx, tenantID, branchID, productID, delta int64, moveme
 		untracked = 0
 	}
 	remaining := needed
+	transferID, isTransfer, err := transferIDFromReference(q, tenantID, reference)
+	if err != nil { return err }
+	var saleItemID int64
+	if saleID, ok := saleIDFromReference(reference); ok {
+		_ = q.QueryRow(`SELECT id FROM sale_items WHERE tenant_id=? AND sale_id=? AND product_id=?`,tenantID,saleID,productID).Scan(&saleItemID)
+	}
 	today := time.Now().Format("2006-01-02")
 	for _, item := range lots {
 		if remaining == 0 {
@@ -96,6 +123,12 @@ func syncStockBatches(q dbtx, tenantID, branchID, productID, delta int64, moveme
 		take := item.remaining
 		if take > remaining {
 			take = remaining
+		}
+		if movementType == "sale" && saleItemID > 0 {
+			if err := recordSaleBatchAllocation(q,tenantID,saleItemID,item.id,take); err != nil { return err }
+		}
+		if movementType == "transfer_out" && isTransfer {
+			if err := recordTransferBatchDispatch(q,tenantID,transferID,item.id,take); err != nil { return err }
 		}
 		res, err := q.Exec(`UPDATE stock_batches SET quantity_remaining=quantity_remaining-?
 			WHERE tenant_id=? AND id=? AND quantity_remaining>=?`, take, tenantID, item.id, take)
