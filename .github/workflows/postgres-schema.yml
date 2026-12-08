@@ -60,8 +60,10 @@ jobs:
             migrations/014_sale_idempotency.sql \
             migrations/015_payment_intents.sql \
             migrations/016_pos_idempotency_request_hash.sql \
+            migrations/017_stock_transfers.sql \
             migrations/018_product_sku_name_uniqueness.sql \
-            migrations/019_product_barcode.sql
+            migrations/019_product_barcode.sql \
+            migrations/020_stock_batches_expiry.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
@@ -83,11 +85,11 @@ jobs:
               AND c.relname IN (
                 'tenants','users','memberships','sessions','branches',
                 'products','stock','stock_movements','sales','sale_items','audit_events',
-                'cashier_shifts','sale_payments','suppliers','purchase_orders','purchase_order_items','stocktakes','stocktake_items','customers','expenses','sale_returns','sale_return_items','sale_idempotency','payment_intents'
+                'cashier_shifts','sale_payments','suppliers','purchase_orders','purchase_order_items','stocktakes','stocktake_items','customers','expenses','sale_returns','sale_return_items','sale_idempotency','payment_intents','stock_transfers','stock_batches'
               )
               AND c.relrowsecurity;
-            IF secured_tables <> 24 THEN
-              RAISE EXCEPTION 'Expected RLS on 24 tables, found %', secured_tables;
+            IF secured_tables <> 26 THEN
+              RAISE EXCEPTION 'Expected RLS on 26 tables, found %', secured_tables;
             END IF;
 
             SELECT count(*) INTO required_constraints
@@ -100,10 +102,12 @@ jobs:
               'sales_branch_same_tenant_fk',
               'sale_items_sale_same_tenant_fk',
               'sale_items_product_same_tenant_fk',
-              'stock_branch_product_key'
+              'stock_branch_product_key',
+              'stock_batches_branch_same_tenant_fk',
+              'stock_batches_product_same_tenant_fk'
             );
-            IF required_constraints <> 8 THEN
-              RAISE EXCEPTION 'Expected 8 tenant/stock constraints, found %', required_constraints;
+            IF required_constraints <> 10 THEN
+              RAISE EXCEPTION 'Expected 10 tenant/stock constraints, found %', required_constraints;
             END IF;
 
             SELECT count(*) INTO session_tenant_trigger
