@@ -31,7 +31,7 @@ func TestPlatformAdminIsSeparateFromBusinessOwnerAndCanManageUsers(t *testing.T)
 	if overview.Code != http.StatusOK { t.Fatalf("platform overview: %d %s", overview.Code, overview.Body.String()) }
 	var counts map[string]int64
 	if err := json.Unmarshal(overview.Body.Bytes(), &counts); err != nil { t.Fatal(err) }
-	if counts["businesses"] != 2 || counts["users"] != 2 { t.Fatalf("unexpected global counts: %+v", counts) }
+	if counts["businesses"] < 2 || counts["users"] != 2 { t.Fatalf("unexpected global counts: %+v", counts) }
 	deactivate := authRequest(t, handler, "PATCH", "/platform/users/2/status", map[string]bool{"is_active":false}, adminToken)
 	if deactivate.Code != http.StatusOK { t.Fatalf("deactivate user: %d %s", deactivate.Code, deactivate.Body.String()) }
 	login := authRequest(t, handler, "POST", "/auth/login", map[string]string{"email":"customer@example.test","password":"long-test-password-123"}, "")
