@@ -424,3 +424,44 @@ func TestStockBatchReceiptAndExpiryListing(t *testing.T) {
 		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"BAD-DATE","quantity":2,"expiry_date":"tomorrow",
 	}, nil)
 }
+
+
+func TestStockBatchFEFOAndExpiredStockProtection(t *testing.T) {
+	c := newTestClient(t, "")
+	var branch Branch
+	var product Product
+	c.expect(201, "POST", "/branches", m{"code":"LOT-1","name":"Lot Branch"}, &branch)
+	c.expect(201, "POST", "/products", m{"sku":"LOT-1","name":"Lot Product","unit_price":10,"cost_price":4}, &product)
+
+	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	nextWeek := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
+	var first, second StockBatch
+	c.expect(201, "POST", "/stock/batches", m{"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-EARLY","quantity":2,"expiry_date":tomorrow}, &first)
+	c.expect(201, "POST", "/stock/batches", m{"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-LATE","quantity":3,"expiry_date":nextWeek}, &second)
+
+	var sale Sale
+	c.expect(201, "POST", "/sales", m{"branch_id":branch.ID,"items":[]m{{"product_id":product.ID,"quantity":3}}}, &sale)
+	var batches []StockBatch
+	c.expect(200, "GET", "/stock/batches?branch_id="+itoa(branch.ID)+"&product_id="+itoa(product.ID), nil, &batches)
+	remaining := map[string]int64{}
+	var batchTotal int64
+	for _, batch := range batches {
+		remaining[batch.BatchNumber] = batch.QuantityRemaining
+		batchTotal += batch.QuantityRemaining
+	}
+	if remaining["LOT-EARLY"] != 0 || remaining["LOT-LATE"] != 2 || batchTotal != 2 {
+		t.Fatalf("FEFO allocation was incorrect: %+v", batches)
+	}
+
+	// An expired lot cannot be sold when there is no untracked legacy stock.
+	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	var expiredProduct Product
+	c.expect(201, "POST", "/products", m{"sku":"LOT-EXPIRED","name":"Expired Product","unit_price":5}, &expiredProduct)
+	c.expect(201, "POST", "/stock/batches", m{"branch_id":branch.ID,"product_id":expiredProduct.ID,"batch_number":"LOT-OLD","quantity":2,"expiry_date":yesterday}, nil)
+	c.expect(409, "POST", "/sales", m{"branch_id":branch.ID,"items":[]m{{"product_id":expiredProduct.ID,"quantity":1}}}, nil)
+	var stock []StockOut
+	c.expect(200, "GET", "/stock?branch_id="+itoa(branch.ID)+"&product_id="+itoa(expiredProduct.ID), nil, &stock)
+	if len(stock) != 1 || stock[0].Quantity != 2 {
+		t.Fatalf("rejected expired sale changed aggregate stock: %+v", stock)
+	}
+}
