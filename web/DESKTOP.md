@@ -6,9 +6,8 @@ Inventra Desktop packages the existing Svelte dashboard in a native Tauri 2 wind
 
 - Windows: NSIS `.exe` installer and MSI
 - macOS: DMG
-- Linux: AppImage and DEB
 
-Installers are built by the **Desktop App** GitHub Actions workflow for pushes to `master`, pull requests and manual runs. Each operating system uploads its own workflow artifact.
+Installers are built by the **Desktop App** GitHub Actions workflow for pushes to `master`, pull requests and manual runs. Windows and macOS each upload their own workflow artifact.
 
 ## Run locally on Windows
 
