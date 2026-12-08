@@ -118,6 +118,7 @@
   $: shiftCashVariance = shiftClosing === '' ? null : Number(shiftClosing) - Number(posShift?.expected_cash || 0);
   let lastReceipt = null;
   let pendingOfflineSales = [];
+  $: syncableOfflineSales = pendingOfflineSales.filter(item => Number(item.ownerUserId) === Number(user?.user_id));
   let syncingOffline = false;
   let mpesaPhone = '';
   let paymentIntentId = '';
@@ -806,7 +807,7 @@
     try {
       await refreshOfflineQueue();
       for (const item of [...pendingOfflineSales]) {
-        if (Number(item.tenantId) !== Number(user?.tenant_id)) continue;
+        if (Number(item.tenantId) !== Number(user?.tenant_id) || Number(item.ownerUserId) !== Number(user?.user_id)) continue;
         try {
           // Persist the attempt before sending. If the tab closes mid-request,
           // the same idempotency key is reused on the next launch.
@@ -834,7 +835,7 @@
         }
       }
       await refreshOfflineQueue();
-      if (pendingOfflineSales.length === 0) {
+      if (!pendingOfflineSales.some(item => Number(item.ownerUserId) === Number(user?.user_id))) {
         await refreshData();
         await loadCurrentShift();
       }
@@ -1092,7 +1093,7 @@
         };
         try {
           const key = posCheckoutKey || crypto.randomUUID();
-          await queueSale({ key, tenantId: user?.tenant_id, payload, receiptLines, createdAt: new Date().toISOString() });
+          await queueSale({ key, tenantId: user?.tenant_id, ownerUserId: Number(user?.user_id), payload, receiptLines, createdAt: new Date().toISOString() });
           posCheckoutKey = '';
           await refreshOfflineQueue();
           posCart = []; posCustomer = ''; posCustomerId = ''; cashReceived = '';
@@ -1294,9 +1295,9 @@
           {#if pendingOfflineSales.length || syncingOffline}
             <div class="alert warning offline-queue">
               <div><strong>{syncingOffline ? 'Synchronising offline sales…' : `${pendingOfflineSales.length} offline sale(s) awaiting confirmation`}</strong><p>Saved on this device. They are not included in reports until the server confirms them.</p></div>
-              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine}>Retry sync</button>
+              <button class="text-button" onclick={syncOfflineSales} disabled={syncingOffline || !navigator.onLine || !syncableOfflineSales.length}>Retry sync</button>
               {#each pendingOfflineSales as item}
-                <div class="offline-queue-item"><span>Saved {new Date(item.createdAt).toLocaleString('en-KE')} · {(item.payload?.items || []).length} item line(s)</span><span class="status-pill">{item.status || 'queued'}</span>{#if item.lastError}<small>{item.lastError}</small>{/if}</div>
+                <div class="offline-queue-item"><span>Saved {new Date(item.createdAt).toLocaleString('en-KE')} · {(item.payload?.items || []).length} item line(s)</span>{#if Number(item.ownerUserId) === Number(user?.user_id)}<small>Saved by your cashier account</small>{:else if item.ownerUserId}<small>Saved by another cashier. Sign in with that account to sync.</small>{:else}<small>Older sale has no recorded cashier identity. Manual review is required.</small>{/if}<span class="status-pill">{item.status || 'queued'}</span>{#if item.lastError}<small>{item.lastError}</small>{/if}</div>
               {/each}
             </div>
           {/if}
