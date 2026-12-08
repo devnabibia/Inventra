@@ -197,6 +197,29 @@ func TestPostgresAPI(t *testing.T) {
 	if returnFinance["refunds"].(float64) != 12.5 { t.Fatalf("financial summary omitted return: %+v", returnFinance) }
 	t.Log("partial sales return and refund workflow passed")
 
+	// Batch receipt and expiry filtering are exercised on PostgreSQL as well.
+	var batchProduct Product
+	res = payload(http.MethodPost, "/products", registered.Token,
+		fmt.Sprintf(`{"sku":"BATCH-%s","name":"Expiry tracked product","unit_price":8}`, suffix))
+	read(res, &batchProduct, http.StatusCreated)
+	expiry := time.Now().UTC().AddDate(0, 0, 5).Format("2006-01-02")
+	var batch StockBatch
+	res = payload(http.MethodPost, "/stock/batches", registered.Token,
+		fmt.Sprintf(`{"branch_id":%d,"product_id":%d,"batch_number":"LOT-%s","quantity":4,"expiry_date":"%s"}`, branch.ID, batchProduct.ID, suffix, expiry))
+	read(res, &batch, http.StatusCreated)
+	if batch.QuantityRemaining != 4 || batch.ExpiryDate == nil || *batch.ExpiryDate != expiry {
+		t.Fatalf("unexpected PostgreSQL stock batch: %+v", batch)
+	}
+	var expiringBatches []StockBatch
+	res = payload(http.MethodGet, "/stock/batches?expiring=true&days=10", registered.Token, "")
+	read(res, &expiringBatches, http.StatusOK)
+	foundBatch := false
+	for _, candidate := range expiringBatches {
+		if candidate.ID == batch.ID { foundBatch = true; break }
+	}
+	if !foundBatch { t.Fatalf("PostgreSQL expiry listing omitted received batch: %+v", expiringBatches) }
+	t.Log("stock batch receipt and expiry listing passed")
+
 	var loggedIn struct { Token string `json:"token"` }
 	res = payload(http.MethodPost, "/auth/login", "", fmt.Sprintf(
 		`{"email":"ci-%s@example.test","password":"postgres-ci-password"}`, suffix))
