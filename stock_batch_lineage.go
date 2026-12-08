@@ -143,14 +143,26 @@ func receiveTransferBatchAllocations(q dbtx, tenant, transferID, toBranch, produ
 		now:=ts(time.Now())
 		var destID int64
 		if !a.dest.Valid {
-			var expiry any
-			if a.expiry.Valid { expiry=a.expiry.String }
-			var supplier any
-			if a.supplier.Valid { supplier=a.supplier.Int64 }
-			destID,err=insertID(q,databaseDialect(q),`INSERT INTO stock_batches
-				(tenant_id,branch_id,product_id,supplier_id,batch_number,quantity_received,quantity_remaining,received_at,expiry_date,notes,created_at)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?)`,tenant,toBranch,product,supplier,a.number,take,take,now,expiry,"Transferred from "+reference,now)
-			if err!=nil{return quantity-remaining,err}
+			var existingExpiry sql.NullString
+			lookupErr:=q.QueryRow(`SELECT id,CAST(expiry_date AS TEXT) FROM stock_batches
+				WHERE tenant_id=? AND branch_id=? AND product_id=? AND batch_number=?`,tenant,toBranch,product,a.number).Scan(&destID,&existingExpiry)
+			if lookupErr!=nil && lookupErr!=sql.ErrNoRows{return quantity-remaining,lookupErr}
+			if lookupErr==nil {
+				if existingExpiry.Valid!=a.expiry.Valid || (existingExpiry.Valid && existingExpiry.String!=a.expiry.String) {
+					return quantity-remaining,batchLineageConflict("destination already has this batch number with a different expiry date")
+				}
+				if _,err=q.Exec(`UPDATE stock_batches SET quantity_received=quantity_received+?,quantity_remaining=quantity_remaining+?
+					WHERE tenant_id=? AND id=?`,take,take,tenant,destID);err!=nil{return quantity-remaining,err}
+			} else {
+				var expiry any
+				if a.expiry.Valid { expiry=a.expiry.String }
+				var supplier any
+				if a.supplier.Valid { supplier=a.supplier.Int64 }
+				destID,err=insertID(q,databaseDialect(q),`INSERT INTO stock_batches
+					(tenant_id,branch_id,product_id,supplier_id,batch_number,quantity_received,quantity_remaining,received_at,expiry_date,notes,created_at)
+					VALUES(?,?,?,?,?,?,?,?,?,?,?)`,tenant,toBranch,product,supplier,a.number,take,take,now,expiry,"Transferred from "+reference,now)
+				if err!=nil{return quantity-remaining,err}
+			}
 		} else {
 			destID=a.dest.Int64
 			if _,err=q.Exec(`UPDATE stock_batches SET quantity_received=quantity_received+?,quantity_remaining=quantity_remaining+?
