@@ -320,6 +320,10 @@ func (s *Server) corsMW(next http.Handler) http.Handler {
 	// Capacitor's Android WebView serves bundled app content from this origin.
 	// Authentication and tenant authorization still apply to every API request.
 	allowed["https://localhost"] = struct{}{}
+	// Tauri 2 desktop WebViews use these fixed local origins on Windows/Linux and macOS.
+	// These origins only satisfy browser CORS; bearer authentication and tenant checks remain mandatory.
+	allowed["http://tauri.localhost"] = struct{}{}
+	allowed["tauri://localhost"] = struct{}{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if origin != "" {
