@@ -39,7 +39,7 @@
   let purchaseOrderForm = { supplier_id: '', branch_id: '', notes: '' };
   let purchaseOrderItems = [{ product_id: '', quantity: 1, unit_cost: '' }];
   let showPurchaseProductForm = false;
-  let purchaseProductForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+  let purchaseProductForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let purchaseOrderSearch = '';
   let purchaseOrderStatus = 'all';
   let receivingOrder = null;
@@ -79,7 +79,7 @@
   let memberships = [];
   let isPlatformAdmin = false;
   let branchForm = { code: '', name: '', address: '' };
-  let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+  let productForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
   let adjustStockForm = { branch_id: '', product_id: '', quantity_change: -1, note: '' };
   let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, notes: '' };
@@ -407,7 +407,7 @@
         ...productForm, unit_price: Number(productForm.unit_price), cost_price: Number(productForm.cost_price),
         reorder_level: Number(productForm.reorder_level)
       }) });
-      productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+      productForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
       notice = 'Product added successfully.'; await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -493,7 +493,7 @@
         ...purchaseOrderItems.filter(line => line.product_id),
         { product_id: String(createdProduct.id), quantity: 1, unit_cost: String(purchaseProductForm.cost_price) }
       ];
-      purchaseProductForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+      purchaseProductForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
       showPurchaseProductForm = false;
       notice = createdProduct.name + ' was added to the catalogue and this purchase order.';
     } catch (err) { error = err.message; }
@@ -1263,9 +1263,9 @@
           <div class="page-heading"><div><span class="eyebrow">CATALOGUE</span><h1>Products</h1><p>Manage the items your business buys and sells.</p></div></div>
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Add a product</h3><p>Enter product details and pricing</p></div></div>{#if user?.role === 'owner' || user?.role === 'manager'}
-            <form class="form-stack compact" onsubmit={createProduct}><label>Product name<input bind:value={productForm.name} required placeholder="e.g. 2L cooking oil" /></label><div class="field-row"><label>SKU<input bind:value={productForm.sku} required placeholder="SKU-001" /></label><label>Category<input bind:value={productForm.category} placeholder="Food, electronics…" /></label></div><div class="field-row"><label>Selling price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.unit_price} required /></label><label>Cost price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.cost_price} required /></label></div><label>Reorder level<input type="number" min="0" bind:value={productForm.reorder_level} /></label><button class="btn primary" disabled={busy}>Save product <span>→</span></button></form>
+            <form class="form-stack compact" onsubmit={createProduct}><label>Product name<input bind:value={productForm.name} required placeholder="e.g. 2L cooking oil" /></label><div class="field-row"><label>SKU<input bind:value={productForm.sku} required placeholder="SKU-001" /></label><label>Category<input bind:value={productForm.category} placeholder="Food, electronics…" /></label></div><label>Barcode (optional)<input bind:value={productForm.barcode} maxlength="100" placeholder="EAN / UPC / Code 128" /></label><div class="field-row"><label>Selling price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.unit_price} required /></label><label>Cost price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.cost_price} required /></label></div><label>Reorder level<input type="number" min="0" bind:value={productForm.reorder_level} /></label><button class="btn primary" disabled={busy}>Save product <span>→</span></button></form>
             {:else}<p class="muted">Only owners and managers can change the product catalogue.</p>{/if}</article>
-            <article class="panel"><div class="panel-heading"><div><h3>Product catalogue</h3><p>{products.length} products registered</p></div></div>{#if products.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Category</th><th class="right">Price</th></tr></thead><tbody>{#each products as product}<tr><td class="strong">{product.name}</td><td><code>{product.sku}</code></td><td>{product.category || '—'}</td><td class="right strong">{money(product.unit_price)}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No products yet</strong><p>Add your first product using the form.</p></div>{/if}</article>
+            <article class="panel"><div class="panel-heading"><div><h3>Product catalogue</h3><p>{products.length} products registered</p></div></div>{#if products.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Barcode</th><th>Category</th><th class="right">Price</th></tr></thead><tbody>{#each products as product}<tr><td class="strong">{product.name}</td><td><code>{product.sku}</code></td><td><code>{product.barcode || '—'}</code></td><td>{product.category || '—'}</td><td class="right strong">{money(product.unit_price)}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No products yet</strong><p>Add your first product using the form.</p></div>{/if}</article>
           </section>
         {:else if view === 'branches'}
           <div class="page-heading"><div><span class="eyebrow">LOCATIONS</span><h1>Branches</h1><p>Keep every business location organised.</p></div></div>
@@ -1356,6 +1356,7 @@
                       <label>Product name<input bind:value={purchaseProductForm.name} maxlength="160" placeholder="e.g. Maize flour 2kg" required /></label>
                       <div class="field-row">
                         <label>SKU<input bind:value={purchaseProductForm.sku} maxlength="80" placeholder="e.g. MF-002" required /></label>
+                        <label>Barcode (optional)<input bind:value={purchaseProductForm.barcode} maxlength="100" placeholder="EAN / UPC / Code 128" /></label>
                         <label>Category<input bind:value={purchaseProductForm.category} maxlength="80" placeholder="e.g. Flour" /></label>
                       </div>
                       <div class="field-row">
