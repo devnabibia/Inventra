@@ -36,6 +36,7 @@
   let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
   let stocktakeCounts = [];
   let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+  let editingSupplierId = null;
   let purchaseOrderForm = { supplier_id: '', branch_id: '', notes: '' };
   let purchaseOrderItems = [{ product_id: '', quantity: 1, unit_cost: '' }];
   let showPurchaseProductForm = false;
@@ -436,12 +437,49 @@
     } catch (err) { error = err.message; }
   }
 
+  function resetSupplierForm() {
+    editingSupplierId = null;
+    supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+  }
+
+  function editSupplier(supplier) {
+    editingSupplierId = supplier.id;
+    supplierForm = {
+      name: supplier.name || '',
+      contact_name: supplier.contact_name || '',
+      email: supplier.email || '',
+      phone: supplier.phone || '',
+      tax_number: supplier.tax_number || '',
+      address: supplier.address || '',
+      notes: supplier.notes || ''
+    };
+    error = '';
+    notice = '';
+  }
+
   async function createSupplier(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
-      await api('/suppliers', { method: 'POST', body: JSON.stringify(supplierForm) });
-      supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
-      notice = 'Supplier saved successfully.';
+      if (editingSupplierId) {
+        await api(`/suppliers/${editingSupplierId}`, { method: 'PATCH', body: JSON.stringify(supplierForm) });
+        notice = 'Supplier details updated.';
+      } else {
+        await api('/suppliers', { method: 'POST', body: JSON.stringify(supplierForm) });
+        notice = 'Supplier saved successfully.';
+      }
+      resetSupplierForm();
+      await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function toggleSupplierStatus(supplier) {
+    const nextActive = !supplier.is_active;
+    if (!confirm(`${nextActive ? 'Reactivate' : 'Deactivate'} ${supplier.name}?`)) return;
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/suppliers/${supplier.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: nextActive }) });
+      notice = nextActive ? 'Supplier reactivated.' : 'Supplier deactivated. Existing purchase orders are preserved.';
       await loadPurchasing();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -1331,7 +1369,7 @@
           <div class="page-heading"><div><span class="eyebrow">SUPPLIERS & PROCUREMENT</span><h1>Purchasing</h1><p>Create purchase orders, track deliveries and update branch stock from goods received.</p></div><button class="btn secondary" onclick={loadPurchasing}>↻ Refresh purchasing</button></div>
           <section class="content-grid management-grid">
             <article class="panel">
-              <div class="panel-heading"><div><h3>Add supplier</h3><p>Keep supplier contacts and tax details in one place.</p></div></div>
+              <div class="panel-heading"><div><h3>{editingSupplierId ? 'Edit supplier' : 'Add supplier'}</h3><p>Keep supplier contacts and tax details in one place.</p></div>{#if editingSupplierId}<button type="button" class="text-button" onclick={resetSupplierForm}>Cancel edit</button>{/if}</div>
               {#if user?.role === 'owner' || user?.role === 'manager'}
                 <form class="form-stack compact" onsubmit={createSupplier}>
                   <label>Supplier / company name<input bind:value={supplierForm.name} required maxlength="120" placeholder="e.g. Nairobi Wholesale Ltd" /></label>
@@ -1339,7 +1377,7 @@
                   <div class="field-row"><label>Email<input type="email" bind:value={supplierForm.email} placeholder="orders@supplier.co.ke" /></label><label>KRA PIN / Tax number<input bind:value={supplierForm.tax_number} placeholder="Tax number" /></label></div>
                   <label>Address<input bind:value={supplierForm.address} placeholder="Town / address" /></label>
                   <label>Notes<textarea bind:value={supplierForm.notes} rows="2" placeholder="Delivery terms or other notes"></textarea></label>
-                  <button class="btn primary" disabled={busy}>Save supplier →</button>
+                  <button class="btn primary" disabled={busy || !supplierForm.name.trim()}>{editingSupplierId ? 'Update supplier →' : 'Save supplier →'}</button>
                 </form>
               {:else}<p class="muted">Only owners and managers can manage suppliers.</p>{/if}
             </article>
@@ -1383,8 +1421,8 @@
           <section class="panel">
             <div class="panel-heading"><div><h3>Supplier directory</h3><p>{suppliers.length} suppliers recorded</p></div></div>
             {#if suppliers.length}
-              <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Contact</th><th>Phone / email</th><th>Status</th></tr></thead><tbody>
-                {#each suppliers as supplier}<tr><td class="strong">{supplier.name}<small class="sub-cell">{supplier.tax_number || 'No tax number'}</small></td><td>{supplier.contact_name || '—'}</td><td>{supplier.phone || '—'}<small class="sub-cell">{supplier.email || ''}</small></td><td><span class="status-pill">{supplier.is_active ? 'Active' : 'Inactive'}</span></td></tr>{/each}
+              <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Contact</th><th>Phone / email</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                {#each suppliers as supplier}<tr><td class="strong">{supplier.name}<small class="sub-cell">{supplier.tax_number || 'No tax number'}</small></td><td>{supplier.contact_name || '—'}</td><td>{supplier.phone || '—'}<small class="sub-cell">{supplier.email || ''}</small></td><td><span class="status-pill">{supplier.is_active ? 'Active' : 'Inactive'}</span></td><td><div class="table-actions">{#if user?.role === 'owner' || user?.role === 'manager'}<button class="text-button" disabled={busy} onclick={() => editSupplier(supplier)}>Edit</button><button class="text-button" disabled={busy} onclick={() => toggleSupplierStatus(supplier)}>{supplier.is_active ? 'Deactivate' : 'Reactivate'}</button>{:else}—{/if}</div></td></tr>{/each}
               </tbody></table></div>
             {:else}<div class="empty-state small"><strong>No suppliers yet</strong><p>Add a supplier before creating a purchase order.</p></div>{/if}
           </section>
