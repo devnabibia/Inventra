@@ -76,16 +76,18 @@ func restoreSaleBatchAllocations(q dbtx, tenant, branch, product, quantity int64
 	if movementType=="void" {
 		saleID,ok:=saleIDFromReference(reference);if !ok{return 0,nil}
 		rows,err:=q.Query(`SELECT id,quantity FROM sale_items WHERE tenant_id=? AND sale_id=? AND product_id=? ORDER BY id`,tenant,saleID,product)
-		if err!=nil{return 0,err};defer rows.Close()
-		for rows.Next(){var t target;if err:=rows.Scan(&t.saleItemID,&t.quantity);err!=nil{return 0,err};targets=append(targets,t)}
-		if err:=rows.Err();err!=nil{return 0,err}
+		if err!=nil{return 0,err}
+		for rows.Next(){var t target;if err:=rows.Scan(&t.saleItemID,&t.quantity);err!=nil{rows.Close();return 0,err};targets=append(targets,t)}
+		if err:=rows.Err();err!=nil{rows.Close();return 0,err}
+		rows.Close()
 	} else {
 		rows,err:=q.Query(`SELECT ri.sale_item_id,ri.quantity FROM sale_return_items ri
 			JOIN sale_returns sr ON sr.id=ri.return_id AND sr.tenant_id=ri.tenant_id
 			WHERE sr.tenant_id=? AND sr.return_number=? AND ri.product_id=? ORDER BY ri.id`,tenant,reference,product)
-		if err!=nil{return 0,err};defer rows.Close()
-		for rows.Next(){var t target;if err:=rows.Scan(&t.saleItemID,&t.quantity);err!=nil{return 0,err};targets=append(targets,t)}
-		if err:=rows.Err();err!=nil{return 0,err}
+		if err!=nil{return 0,err}
+		for rows.Next(){var t target;if err:=rows.Scan(&t.saleItemID,&t.quantity);err!=nil{rows.Close();return 0,err};targets=append(targets,t)}
+		if err:=rows.Err();err!=nil{rows.Close();return 0,err}
+		rows.Close()
 	}
 	restoredTotal:=int64(0)
 	for _,t:=range targets {
