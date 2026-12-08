@@ -102,6 +102,54 @@ func (s *Server) createPurchaseOrder(w http.ResponseWriter,r *http.Request) erro
 	})
 	if e!=nil{return e};o,e:=loadPurchaseOrder(s.db,id,tenant);if e!=nil{return e};return writeJSON(w,201,o)
 }
+func (s *Server) updatePurchaseOrder(w http.ResponseWriter,r *http.Request) error {
+	id,e:=pathID(r);if e!=nil{return e}
+	var in struct {
+		SupplierID int64 `json:"supplier_id"`
+		BranchID int64 `json:"branch_id"`
+		Notes *string `json:"notes"`
+		Items []struct {
+			ProductID int64 `json:"product_id"`
+			Quantity int64 `json:"quantity"`
+			UnitCost float64 `json:"unit_cost"`
+		} `json:"items"`
+	}
+	if e=decode(w,r,&in);e!=nil{return e}
+	if in.SupplierID<1||in.BranchID<1||len(in.Items)==0||len(in.Items)>200{return errf(422,"supplier, branch and 1 to 200 order lines are required")}
+	tenant:=tenantIDFromRequest(r)
+	e=withTx(s.db,func(tx dbtx)error{
+		var status string
+		err:=tx.QueryRow(`SELECT status FROM purchase_orders WHERE id=? AND tenant_id=?`,id,tenant).Scan(&status)
+		if errors.Is(err,sql.ErrNoRows){return errf(404,"purchase order not found")}
+		if err!=nil{return err}
+		if status!="draft"{return errf(409,"only draft purchase orders can be edited")}
+		sup,err:=getSupplier(tx,in.SupplierID,tenant);if err!=nil{return err}
+		if !sup.IsActive{return errf(409,"supplier is inactive")}
+		if _,err=activeBranch(tx,in.BranchID,tenant);err!=nil{return err}
+		var total int64
+		for _,line:=range in.Items{
+			if line.ProductID<1||line.Quantity<1||line.Quantity>10000000||!validMoney(line.UnitCost)||line.UnitCost>=1000000000{return errf(422,"each line needs a valid product, quantity (1–10000000), and non-negative unit cost")}
+			if _,err=activeProduct(tx,line.ProductID,tenant);err!=nil{return err}
+			cost:=toCents(line.UnitCost)
+			if cost>0&&line.Quantity>(1<<62)/cost{return errf(422,"purchase order total is too large")}
+			total+=cost*line.Quantity
+			if total<0{return errf(422,"purchase order total is too large")}
+		}
+		if _,err=tx.Exec(`DELETE FROM purchase_order_items WHERE tenant_id=? AND purchase_order_id=?`,tenant,id);err!=nil{return err}
+		for _,line:=range in.Items{
+			if _,err=tx.Exec(`INSERT INTO purchase_order_items(tenant_id,purchase_order_id,product_id,quantity_ordered,quantity_received,unit_cost_cents) VALUES(?,?,?,?,0,?)`,tenant,id,line.ProductID,line.Quantity,toCents(line.UnitCost));err!=nil{return err}
+		}
+		now:=ts(time.Now())
+		res,err:=tx.Exec(`UPDATE purchase_orders SET supplier_id=?,branch_id=?,notes=?,subtotal_cents=?,updated_at=? WHERE id=? AND tenant_id=? AND status='draft'`,in.SupplierID,in.BranchID,in.Notes,total,now,id,tenant)
+		if err!=nil{return err}
+		n,err:=res.RowsAffected();if err!=nil{return err};if n==0{return errf(409,"only draft purchase orders can be edited")}
+		return nil
+	})
+	if e!=nil{return e}
+	o,e:=loadPurchaseOrder(s.db,id,tenant);if e!=nil{return e}
+	return writeJSON(w,200,o)
+}
+
 func (s *Server) listPurchaseOrders(w http.ResponseWriter,r *http.Request) error {
 	p:=newParams(r);status:=p.str("status");limit,offset:=p.page(50,200);if p.err!=nil{return p.err}
 	switch status{case "","draft","ordered","partially_received","received","cancelled":default:return errf(400,"invalid purchase order status")}

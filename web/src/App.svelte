@@ -38,7 +38,9 @@
   let stocktakeForm = { branch_id: '', notes: 'Physical stock count' };
   let stocktakeCounts = [];
   let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+  let editingSupplierId = null;
   let purchaseOrderForm = { supplier_id: '', branch_id: '', notes: '' };
+  let editingPurchaseOrderId = null;
   let purchaseOrderItems = [{ product_id: '', quantity: 1, unit_cost: '' }];
   let showPurchaseProductForm = false;
   let purchaseProductForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
@@ -438,28 +440,91 @@
     } catch (err) { error = err.message; }
   }
 
+  function resetSupplierForm() {
+    editingSupplierId = null;
+    supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
+  }
+
+  function editSupplier(supplier) {
+    editingSupplierId = supplier.id;
+    supplierForm = {
+      name: supplier.name || '',
+      contact_name: supplier.contact_name || '',
+      email: supplier.email || '',
+      phone: supplier.phone || '',
+      tax_number: supplier.tax_number || '',
+      address: supplier.address || '',
+      notes: supplier.notes || ''
+    };
+    error = '';
+    notice = '';
+  }
+
   async function createSupplier(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
-      await api('/suppliers', { method: 'POST', body: JSON.stringify(supplierForm) });
-      supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
-      notice = 'Supplier saved successfully.';
+      if (editingSupplierId) {
+        await api(`/suppliers/${editingSupplierId}`, { method: 'PATCH', body: JSON.stringify(supplierForm) });
+        notice = 'Supplier details updated.';
+      } else {
+        await api('/suppliers', { method: 'POST', body: JSON.stringify(supplierForm) });
+        notice = 'Supplier saved successfully.';
+      }
+      resetSupplierForm();
       await loadPurchasing();
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
 
+  async function toggleSupplierStatus(supplier) {
+    const nextActive = !supplier.is_active;
+    if (!confirm(`${nextActive ? 'Reactivate' : 'Deactivate'} ${supplier.name}?`)) return;
+    busy = true; error = ''; notice = '';
+    try {
+      await api(`/suppliers/${supplier.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: nextActive }) });
+      notice = nextActive ? 'Supplier reactivated.' : 'Supplier deactivated. Existing purchase orders are preserved.';
+      await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  function editDraftPurchaseOrder(order) {
+    editingPurchaseOrderId = order.id;
+    purchaseOrderForm = {
+      supplier_id: String(order.supplier_id),
+      branch_id: String(order.branch_id),
+      notes: order.notes || ''
+    };
+    purchaseOrderItems = order.items.map(item => ({
+      product_id: String(item.product_id),
+      quantity: Number(item.quantity_ordered),
+      unit_cost: String(item.unit_cost)
+    }));
+    receivingOrder = null;
+    error = '';
+    notice = `Editing draft ${order.order_number}. Changes are saved only while it remains a draft.`;
+  }
+
+  function resetPurchaseOrderForm() {
+    editingPurchaseOrderId = null;
+    purchaseOrderForm = { supplier_id: suppliers.find(item => item.is_active)?.id ? String(suppliers.find(item => item.is_active).id) : '', branch_id: branches[0]?.id ? String(branches[0].id) : '', notes: '' };
+    purchaseOrderItems = [{ product_id: products[0]?.id ? String(products[0].id) : '', quantity: 1, unit_cost: '' }];
+  }
+
   async function createPurchaseOrder(event) {
     event.preventDefault(); busy = true; error = ''; notice = '';
     try {
-      const order = await api('/purchase-orders', { method: 'POST', body: JSON.stringify({
+      const isEditing = Boolean(editingPurchaseOrderId);
+      const payload = {
         supplier_id: Number(purchaseOrderForm.supplier_id), branch_id: Number(purchaseOrderForm.branch_id),
         notes: purchaseOrderForm.notes.trim() || undefined,
         items: purchaseOrderItems.map(line => ({ product_id: Number(line.product_id), quantity: Number(line.quantity), unit_cost: Number(line.unit_cost) }))
-      }) });
-      notice = `Purchase order ${order.order_number} created as a draft.`;
-      purchaseOrderForm = { ...purchaseOrderForm, notes: '' };
-      purchaseOrderItems = [{ product_id: products[0]?.id ? String(products[0].id) : '', quantity: 1, unit_cost: '' }];
+      };
+      const order = await api(isEditing ? `/purchase-orders/${editingPurchaseOrderId}` : '/purchase-orders', {
+        method: isEditing ? 'PATCH' : 'POST', body: JSON.stringify(payload)
+      });
+      notice = isEditing ? `Draft ${order.order_number} updated successfully.` : `Purchase order ${order.order_number} created as a draft.`;
+      resetPurchaseOrderForm();
       await loadPurchasing();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -1333,7 +1398,7 @@
           <div class="page-heading"><div><span class="eyebrow">SUPPLIERS & PROCUREMENT</span><h1>Purchasing</h1><p>Create purchase orders, track deliveries and update branch stock from goods received.</p></div><button class="btn secondary" onclick={loadPurchasing}>↻ Refresh purchasing</button></div>
           <section class="content-grid management-grid">
             <article class="panel">
-              <div class="panel-heading"><div><h3>Add supplier</h3><p>Keep supplier contacts and tax details in one place.</p></div></div>
+              <div class="panel-heading"><div><h3>{editingSupplierId ? 'Edit supplier' : 'Add supplier'}</h3><p>Keep supplier contacts and tax details in one place.</p></div>{#if editingSupplierId}<button type="button" class="text-button" onclick={resetSupplierForm}>Cancel edit</button>{/if}</div>
               {#if user?.role === 'owner' || user?.role === 'manager'}
                 <form class="form-stack compact" onsubmit={createSupplier}>
                   <label>Supplier / company name<input bind:value={supplierForm.name} required maxlength="120" placeholder="e.g. Nairobi Wholesale Ltd" /></label>
@@ -1341,12 +1406,12 @@
                   <div class="field-row"><label>Email<input type="email" bind:value={supplierForm.email} placeholder="orders@supplier.co.ke" /></label><label>KRA PIN / Tax number<input bind:value={supplierForm.tax_number} placeholder="Tax number" /></label></div>
                   <label>Address<input bind:value={supplierForm.address} placeholder="Town / address" /></label>
                   <label>Notes<textarea bind:value={supplierForm.notes} rows="2" placeholder="Delivery terms or other notes"></textarea></label>
-                  <button class="btn primary" disabled={busy}>Save supplier →</button>
+                  <button class="btn primary" disabled={busy || !supplierForm.name.trim()}>{editingSupplierId ? 'Update supplier →' : 'Save supplier →'}</button>
                 </form>
               {:else}<p class="muted">Only owners and managers can manage suppliers.</p>{/if}
             </article>
             <article class="panel">
-              <div class="panel-heading"><div><h3>New purchase order</h3><p>Draft an order for a supplier and destination branch.</p></div></div>
+              <div class="panel-heading"><div><h3>{editingPurchaseOrderId ? 'Edit draft purchase order' : 'New purchase order'}</h3><p>{editingPurchaseOrderId ? 'Update supplier, branch, notes or order lines before submission.' : 'Draft an order for a supplier and destination branch.'}</p></div>{#if editingPurchaseOrderId}<button type="button" class="text-button" onclick={resetPurchaseOrderForm}>Cancel edit</button>{/if}</div>
               {#if user?.role === 'owner' || user?.role === 'manager'}
                 <form class="form-stack compact" onsubmit={createPurchaseOrder}>
                   <label>Supplier<select bind:value={purchaseOrderForm.supplier_id} required><option value="">Choose supplier</option>{#each suppliers.filter(item => item.is_active) as supplier}<option value={supplier.id}>{supplier.name}</option>{/each}</select></label>
@@ -1377,7 +1442,7 @@
                     </div>
                   {/each}
                   <label>Order notes (optional)<textarea bind:value={purchaseOrderForm.notes} rows="2" placeholder="Delivery date, terms or reference"></textarea></label>
-                  <div class="purchase-order-submit"><span>{purchaseOrderItems.filter(line => line.product_id && Number(line.quantity) > 0 && line.unit_cost !== '').length} of {purchaseOrderItems.length} lines ready</span><button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length || purchaseOrderItems.some(line => !line.product_id || Number(line.quantity) < 1 || line.unit_cost === '')}>Create draft PO ({purchaseOrderItems.length} products) →</button></div>
+                  <div class="purchase-order-submit"><span>{purchaseOrderItems.filter(line => line.product_id && Number(line.quantity) > 0 && line.unit_cost !== '').length} of {purchaseOrderItems.length} lines ready</span><button class="btn primary" disabled={busy || !purchaseOrderForm.supplier_id || !purchaseOrderForm.branch_id || !suppliers.some(item => item.is_active && String(item.id) === String(purchaseOrderForm.supplier_id)) || !branches.length || !products.length || purchaseOrderItems.some(line => !line.product_id || Number(line.quantity) < 1 || line.unit_cost === '')}>{editingPurchaseOrderId ? 'Save draft changes' : 'Create draft PO'} ({purchaseOrderItems.length} products) →</button></div>
                 </form>
               {:else}<p class="muted">Only owners and managers can create purchase orders.</p>{/if}
             </article>
@@ -1385,8 +1450,8 @@
           <section class="panel">
             <div class="panel-heading"><div><h3>Supplier directory</h3><p>{suppliers.length} suppliers recorded</p></div></div>
             {#if suppliers.length}
-              <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Contact</th><th>Phone / email</th><th>Status</th></tr></thead><tbody>
-                {#each suppliers as supplier}<tr><td class="strong">{supplier.name}<small class="sub-cell">{supplier.tax_number || 'No tax number'}</small></td><td>{supplier.contact_name || '—'}</td><td>{supplier.phone || '—'}<small class="sub-cell">{supplier.email || ''}</small></td><td><span class="status-pill">{supplier.is_active ? 'Active' : 'Inactive'}</span></td></tr>{/each}
+              <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Contact</th><th>Phone / email</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+                {#each suppliers as supplier}<tr><td class="strong">{supplier.name}<small class="sub-cell">{supplier.tax_number || 'No tax number'}</small></td><td>{supplier.contact_name || '—'}</td><td>{supplier.phone || '—'}<small class="sub-cell">{supplier.email || ''}</small></td><td><span class="status-pill">{supplier.is_active ? 'Active' : 'Inactive'}</span></td><td><div class="table-actions">{#if user?.role === 'owner' || user?.role === 'manager'}<button class="text-button" disabled={busy} onclick={() => editSupplier(supplier)}>Edit</button><button class="text-button" disabled={busy} onclick={() => toggleSupplierStatus(supplier)}>{supplier.is_active ? 'Deactivate' : 'Reactivate'}</button>{:else}—{/if}</div></td></tr>{/each}
               </tbody></table></div>
             {:else}<div class="empty-state small"><strong>No suppliers yet</strong><p>Add a supplier before creating a purchase order.</p></div>{/if}
           </section>
@@ -1410,7 +1475,7 @@
             {/if}
             {#if filteredPurchaseOrders.length}
               <div class="table-wrap"><table><thead><tr><th>Order</th><th>Supplier / branch</th><th>Items</th><th class="right">Subtotal</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-                {#each filteredPurchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class:warning={order.status === 'partially_received' || order.status === 'ordered'} class:muted-status={order.status === 'draft' || order.status === 'cancelled'} class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => beginReceivePurchaseOrder(order)}>Record delivery</button>{:else}—{/if}</div></td></tr>{/each}
+                {#each filteredPurchaseOrders as order}<tr><td class="strong">{order.order_number}<small class="sub-cell">{dateLabel(order.created_at)}</small></td><td>{order.supplier_name}<small class="sub-cell">{order.branch_name}</small></td><td>{#each order.items as item}<div>{item.product_name} · {item.quantity_received}/{item.quantity_ordered}</div>{/each}</td><td class="right strong">{money(order.subtotal)}</td><td><span class:warning={order.status === 'partially_received' || order.status === 'ordered'} class:muted-status={order.status === 'draft' || order.status === 'cancelled'} class="status-pill">{order.status.replace('_',' ')}</span></td><td><div class="table-actions">{#if order.status === 'draft'}<button class="text-button" disabled={busy} onclick={() => editDraftPurchaseOrder(order)}>Edit</button><button class="text-button" disabled={busy} onclick={() => submitPurchaseOrder(order.id)}>Submit</button><button class="text-button danger-text" disabled={busy} onclick={() => cancelPurchaseOrder(order.id)}>Cancel</button>{:else if order.status === 'ordered' || order.status === 'partially_received'}<button class="text-button" disabled={busy} onclick={() => beginReceivePurchaseOrder(order)}>Record delivery</button>{:else}—{/if}</div></td></tr>{/each}
               </tbody></table></div>
             {:else}<div class="empty-state small"><strong>{purchaseOrders.length ? 'No matching orders' : 'No purchase orders yet'}</strong><p>{purchaseOrders.length ? 'Try a different search or status filter.' : 'Create a draft order to begin tracking supplier deliveries.'}</p></div>{/if}
           </section>

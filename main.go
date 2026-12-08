@@ -229,6 +229,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /purchase-orders", s.requireRoles(wrap(s.createPurchaseOrder), "owner", "manager"))
 	mux.HandleFunc("GET /purchase-orders", wrap(s.listPurchaseOrders))
 	mux.HandleFunc("GET /purchase-orders/{id}", wrap(s.getPurchaseOrder))
+	mux.HandleFunc("PATCH /purchase-orders/{id}", s.requireRoles(wrap(s.updatePurchaseOrder), "owner", "manager"))
 	mux.HandleFunc("POST /purchase-orders/{id}/submit", s.requireRoles(wrap(s.submitPurchaseOrder), "owner", "manager"))
 	mux.HandleFunc("POST /purchase-orders/{id}/receive", s.requireRoles(wrap(s.receivePurchaseOrder), "owner", "manager"))
 	mux.HandleFunc("POST /purchase-orders/{id}/cancel", s.requireRoles(wrap(s.cancelPurchaseOrder), "owner", "manager"))
