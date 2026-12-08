@@ -32,11 +32,6 @@ jobs:
           - platform: macos-latest
             artifact: inventra-macos
             bundle-path: web/src-tauri/target/release/bundle/dmg/*.dmg
-          - platform: ubuntu-22.04
-            artifact: inventra-linux
-            bundle-path: |
-              web/src-tauri/target/release/bundle/deb/*.deb
-              web/src-tauri/target/release/bundle/appimage/*.AppImage
     runs-on: ${{ matrix.platform }}
     defaults:
       run:
@@ -46,15 +41,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Install Linux desktop dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential curl wget file libssl-dev \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev patchelf
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
