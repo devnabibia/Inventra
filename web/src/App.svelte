@@ -132,7 +132,7 @@
   $: posBranchLowStock = lowStock.filter(item => Number(item.branch_id) === Number(posBranchId));
   $: filteredPosProducts = products.filter(product => {
     const query = posSearch.trim().toLowerCase();
-    const matchesQuery = !query || [product.name, product.sku, product.category].some(value => String(value || '').toLowerCase().includes(query));
+    const matchesQuery = !query || [product.name, product.sku, product.barcode, product.category].some(value => String(value || '').toLowerCase().includes(query));
     const matchesCategory = posCategory === 'all' || String(product.category || '') === posCategory;
     return matchesQuery && matchesCategory;
   });
@@ -834,7 +834,7 @@
     const value = String(rawValue || '').trim().toLowerCase();
     if (!value) return;
     const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
-    if (!product) { error = `No product matches “${rawValue}”. Scan a barcode encoded with the product SKU, or enter the SKU manually.`; return; }
+    if (!product) { error = `No product matches “${rawValue}”. Check that the barcode is saved on the product, or enter its SKU manually.`; return; }
     addToCart(product);
     if (!error) notice = `${product.name} added to the cart.`;
     posBarcode = '';
