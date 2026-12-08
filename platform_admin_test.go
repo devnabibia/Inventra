@@ -48,4 +48,10 @@ func TestPlatformAdminRequiresServerAllowlist(t *testing.T) {
 	handler := newServer(db, "").routes()
 	resp := authRequest(t, handler, "GET", "/platform/me", nil, "")
 	if resp.Code != http.StatusUnauthorized { t.Fatalf("missing bearer token status=%d", resp.Code) }
+	register := authRequest(t, handler, "POST", "/auth/register", map[string]string{"business_name":"Test","full_name":"Test Owner","email":"ordinary@example.test","password":"long-test-password-123"}, "")
+	if register.Code != http.StatusCreated { t.Fatalf("register ordinary user: %d %s", register.Code, register.Body.String()) }
+	var payload struct { Token string `json:"token"` }
+	if err := json.Unmarshal(register.Body.Bytes(), &payload); err != nil { t.Fatal(err) }
+	denied := authRequest(t, handler, "GET", "/platform/me", nil, payload.Token)
+	if denied.Code != http.StatusForbidden { t.Fatalf("user without allowlist must be denied: %d", denied.Code) }
 }
