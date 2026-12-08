@@ -20,6 +20,7 @@ Inventra is a Go-based, multi-branch inventory and sales platform for small and 
 - Oversell protection with transactional stock deductions
 - Sales summaries, top products, branch performance, low-stock alerts and inventory valuation
 - Svelte 5 dashboard
+- Native desktop app for Windows, macOS and Linux (Tauri 2)
 - Business registration, bearer sessions, roles and tenant-scoped data access
 
 ## Technology
@@ -31,6 +32,13 @@ Inventra is a Go-based, multi-branch inventory and sales platform for small and 
 - Docker multi-stage build
 
 Money is stored as integer cents. Sales retain the unit price and cost at the time of sale, so historical reports are not changed by later product edits.
+
+
+## Desktop application
+
+Inventra is also available as a native desktop application for Windows, macOS and Linux. The desktop client packages the Svelte dashboard with Tauri and connects to the same hosted Go API and tenant-scoped PostgreSQL database as the web and Android clients. It does not create a separate business database.
+
+See [web/DESKTOP.md](web/DESKTOP.md) for installation, local development and build instructions. GitHub Actions builds operating-system-specific installers on pushes to `master`, pull requests and manual workflow runs.
 
 ## Run locally
 
