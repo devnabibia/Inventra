@@ -201,6 +201,11 @@ func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusCreated, ms)
 }
 
+func noteString(note *string) string {
+	if note == nil { return "" }
+	return *note
+}
+
 func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		FromBranchID int64   `json:"from_branch_id"`
@@ -230,6 +235,16 @@ func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 		if _, err = activeProduct(tx, in.ProductID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
+		now := ts(time.Now())
+		// Register the one-step transfer so batch allocations can preserve the
+		// source lot number, supplier and expiry at the destination branch.
+		_, err = insertID(tx, databaseDialect(tx), `INSERT INTO stock_transfers
+			(tenant_id,transfer_number,from_branch_id,to_branch_id,product_id,quantity_requested,
+			 quantity_dispatched,quantity_received,status,notes,created_at,updated_at,approved_at,dispatched_at,completed_at)
+			VALUES(?,?,?,?,?,?,?,?, 'received',?,?,?,?,?,?)`,
+			tenantIDFromRequest(r), ref, in.FromBranchID, in.ToBranchID, in.ProductID, in.Quantity,
+			in.Quantity, in.Quantity, nz(noteString(in.Note)), now, now, now, now, now)
+		if err != nil { return }
 		if outID, err = changeStock(tx, tenantIDFromRequest(r), in.FromBranchID, in.ProductID, -in.Quantity, "transfer_out", ref, in.Note); err != nil {
 			return
 		}
