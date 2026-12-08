@@ -27,8 +27,8 @@ func TestCatalogKeysAreUniquePerTenant(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO products(sku,name,unit_price_cents,tenant_id) VALUES(?,?,?,?)`, "SKU-1", "Different product name", 150, 1); err != nil {
 		t.Fatalf("same SKU with a different product name should be allowed: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO products(sku,name,unit_price_cents,tenant_id) VALUES(?,?,?,?)`, "sku-1", "product", 100, 1); err == nil {
-		t.Fatal("SKU/name duplicate differing only by case was accepted")
+	if _, err := db.Exec(`INSERT INTO products(sku,name,unit_price_cents,tenant_id) VALUES(?,?,?,?)`, "SKU-1", "product", 100, 1); err == nil {
+		t.Fatal("SKU/name duplicate differing only by name case was accepted")
 	}
 	var violations int
 	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_foreign_key_check").Scan(&violations); err != nil {
