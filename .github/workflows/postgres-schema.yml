@@ -2,7 +2,7 @@ name: PostgreSQL schema CI
 
 on:
   push:
-    branches: [master, main, "build/**"]
+    branches: [master, main, "build/**", "feature/**"]
   pull_request:
     branches: [master, main]
 
