@@ -11,7 +11,8 @@
     "android:sync": "cap sync android",
     "android:open": "cap open android",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "desktop:icons": "tauri icon src-tauri/icons/inventra.svg --output src-tauri/icons"
   },
   "dependencies": {
     "svelte": "^5.28.2",
