@@ -63,7 +63,8 @@ jobs:
             migrations/017_stock_transfers.sql \
             migrations/018_product_sku_name_uniqueness.sql \
             migrations/019_product_barcode.sql \
-            migrations/020_stock_batches_expiry.sql
+            migrations/020_stock_batches_expiry.sql \
+            migrations/021_stock_batch_lineage.sql
           do
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -h localhost -U inventra -d inventra_test -f "$migration"
