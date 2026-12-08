@@ -1,5 +1,7 @@
 <script>
   import { onMount } from 'svelte';
+  import { Capacitor } from '@capacitor/core';
+  import { BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
   import { mountReactInsights } from './react-insights';
   import PlatformAdmin from './components/PlatformAdmin.svelte';
   import { queueSale, queuedSales, updateQueuedSale, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
@@ -37,7 +39,7 @@
   let purchaseOrderForm = { supplier_id: '', branch_id: '', notes: '' };
   let purchaseOrderItems = [{ product_id: '', quantity: 1, unit_cost: '' }];
   let showPurchaseProductForm = false;
-  let purchaseProductForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+  let purchaseProductForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let purchaseOrderSearch = '';
   let purchaseOrderStatus = 'all';
   let receivingOrder = null;
@@ -77,7 +79,7 @@
   let memberships = [];
   let isPlatformAdmin = false;
   let branchForm = { code: '', name: '', address: '' };
-  let productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+  let productForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let stockForm = { branch_id: '', product_id: '', quantity: 1, note: 'Received stock' };
   let adjustStockForm = { branch_id: '', product_id: '', quantity_change: -1, note: '' };
   let transferForm = { from_branch_id: '', to_branch_id: '', product_id: '', quantity: 1, notes: '' };
@@ -130,7 +132,7 @@
   $: posBranchLowStock = lowStock.filter(item => Number(item.branch_id) === Number(posBranchId));
   $: filteredPosProducts = products.filter(product => {
     const query = posSearch.trim().toLowerCase();
-    const matchesQuery = !query || [product.name, product.sku, product.category].some(value => String(value || '').toLowerCase().includes(query));
+    const matchesQuery = !query || [product.name, product.sku, product.barcode, product.category].some(value => String(value || '').toLowerCase().includes(query));
     const matchesCategory = posCategory === 'all' || String(product.category || '') === posCategory;
     return matchesQuery && matchesCategory;
   });
@@ -405,7 +407,7 @@
         ...productForm, unit_price: Number(productForm.unit_price), cost_price: Number(productForm.cost_price),
         reorder_level: Number(productForm.reorder_level)
       }) });
-      productForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+      productForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
       notice = 'Product added successfully.'; await refreshData();
     } catch (err) { error = err.message; }
     finally { busy = false; }
@@ -491,7 +493,7 @@
         ...purchaseOrderItems.filter(line => line.product_id),
         { product_id: String(createdProduct.id), quantity: 1, unit_cost: String(purchaseProductForm.cost_price) }
       ];
-      purchaseProductForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+      purchaseProductForm = { sku: '', barcode: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
       showPurchaseProductForm = false;
       notice = createdProduct.name + ' was added to the catalogue and this purchase order.';
     } catch (err) { error = err.message; }
@@ -828,12 +830,56 @@
     posCart = posCart.map(item => item.product_id === productId ? { ...item, quantity: next } : item);
   }
 
+  function addBarcodeValue(rawValue) {
+    const value = String(rawValue || '').trim().toLowerCase();
+    if (!value) return;
+    const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
+    if (!product) { error = `No product matches “${rawValue}”. Check that the barcode is saved on the product, or enter its SKU manually.`; return; }
+    addToCart(product);
+    if (!error) notice = `${product.name} added to the cart.`;
+    posBarcode = '';
+  }
+
   function addBarcodeProduct(event) {
     event.preventDefault();
-    const value = posBarcode.trim().toLowerCase();
-    const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
-    if (!product) { error = 'No product matches that barcode or SKU.'; return; }
-    addToCart(product); posBarcode = '';
+    addBarcodeValue(posBarcode);
+  }
+
+  async function scanProductBarcode() {
+    if (!posShift || busy) return;
+    if (!Capacitor.isNativePlatform()) {
+      error = 'Camera scanning is available in the Inventra Android app. You can still enter a product SKU here.';
+      return;
+    }
+    busy = true; error = ''; notice = '';
+    try {
+      const support = await BarcodeScanner.isSupported();
+      if (!support.supported) {
+        error = 'This device does not support barcode scanning. Enter the product SKU manually.';
+        return;
+      }
+      if (Capacitor.getPlatform() === 'android') {
+        const module = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable();
+        if (!module.available) {
+          await BarcodeScanner.installGoogleBarcodeScannerModule();
+          notice = 'The Google barcode scanner component is being installed. Tap Scan barcode again when the installation finishes.';
+          return;
+        }
+      }
+      const result = await BarcodeScanner.scan();
+      const scanned = result.barcodes?.find(item => item.rawValue || item.displayValue);
+      const value = scanned?.rawValue || scanned?.displayValue || '';
+      if (!value) {
+        notice = 'No barcode was scanned. You can try again or enter the SKU manually.';
+        return;
+      }
+      posBarcode = value;
+      addBarcodeValue(value);
+    } catch (err) {
+      error = err?.message || 'Unable to open the barcode scanner. Enter the SKU manually.';
+    } finally {
+      busy = false;
+    }
   }
 
   function addPaymentLine() {
@@ -1217,9 +1263,9 @@
           <div class="page-heading"><div><span class="eyebrow">CATALOGUE</span><h1>Products</h1><p>Manage the items your business buys and sells.</p></div></div>
           <section class="content-grid management-grid">
             <article class="panel"><div class="panel-heading"><div><h3>Add a product</h3><p>Enter product details and pricing</p></div></div>{#if user?.role === 'owner' || user?.role === 'manager'}
-            <form class="form-stack compact" onsubmit={createProduct}><label>Product name<input bind:value={productForm.name} required placeholder="e.g. 2L cooking oil" /></label><div class="field-row"><label>SKU<input bind:value={productForm.sku} required placeholder="SKU-001" /></label><label>Category<input bind:value={productForm.category} placeholder="Food, electronics…" /></label></div><div class="field-row"><label>Selling price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.unit_price} required /></label><label>Cost price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.cost_price} required /></label></div><label>Reorder level<input type="number" min="0" bind:value={productForm.reorder_level} /></label><button class="btn primary" disabled={busy}>Save product <span>→</span></button></form>
+            <form class="form-stack compact" onsubmit={createProduct}><label>Product name<input bind:value={productForm.name} required placeholder="e.g. 2L cooking oil" /></label><div class="field-row"><label>SKU<input bind:value={productForm.sku} required placeholder="SKU-001" /></label><label>Category<input bind:value={productForm.category} placeholder="Food, electronics…" /></label></div><label>Barcode (optional)<input bind:value={productForm.barcode} maxlength="100" placeholder="EAN / UPC / Code 128" /></label><div class="field-row"><label>Selling price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.unit_price} required /></label><label>Cost price (KES)<input type="number" min="0" step="0.01" bind:value={productForm.cost_price} required /></label></div><label>Reorder level<input type="number" min="0" bind:value={productForm.reorder_level} /></label><button class="btn primary" disabled={busy}>Save product <span>→</span></button></form>
             {:else}<p class="muted">Only owners and managers can change the product catalogue.</p>{/if}</article>
-            <article class="panel"><div class="panel-heading"><div><h3>Product catalogue</h3><p>{products.length} products registered</p></div></div>{#if products.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Category</th><th class="right">Price</th></tr></thead><tbody>{#each products as product}<tr><td class="strong">{product.name}</td><td><code>{product.sku}</code></td><td>{product.category || '—'}</td><td class="right strong">{money(product.unit_price)}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No products yet</strong><p>Add your first product using the form.</p></div>{/if}</article>
+            <article class="panel"><div class="panel-heading"><div><h3>Product catalogue</h3><p>{products.length} products registered</p></div></div>{#if products.length}<div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Barcode</th><th>Category</th><th class="right">Price</th></tr></thead><tbody>{#each products as product}<tr><td class="strong">{product.name}</td><td><code>{product.sku}</code></td><td><code>{product.barcode || '—'}</code></td><td>{product.category || '—'}</td><td class="right strong">{money(product.unit_price)}</td></tr>{/each}</tbody></table></div>{:else}<div class="empty-state small"><strong>No products yet</strong><p>Add your first product using the form.</p></div>{/if}</article>
           </section>
         {:else if view === 'branches'}
           <div class="page-heading"><div><span class="eyebrow">LOCATIONS</span><h1>Branches</h1><p>Keep every business location organised.</p></div></div>
@@ -1310,6 +1356,7 @@
                       <label>Product name<input bind:value={purchaseProductForm.name} maxlength="160" placeholder="e.g. Maize flour 2kg" required /></label>
                       <div class="field-row">
                         <label>SKU<input bind:value={purchaseProductForm.sku} maxlength="80" placeholder="e.g. MF-002" required /></label>
+                        <label>Barcode (optional)<input bind:value={purchaseProductForm.barcode} maxlength="100" placeholder="EAN / UPC / Code 128" /></label>
                         <label>Category<input bind:value={purchaseProductForm.category} maxlength="80" placeholder="e.g. Flour" /></label>
                       </div>
                       <div class="field-row">
@@ -1406,7 +1453,7 @@
           <section class="pos-layout">
             <article class="panel pos-catalogue">
               <div class="panel-heading"><div><h3>Products</h3><p>Select a product to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
-              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
+              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button><button type="button" class="btn secondary" onclick={scanProductBarcode} disabled={!posShift || busy}>⌗ Scan barcode</button></form>
               <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
               <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
               <div class="pos-products">

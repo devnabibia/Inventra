@@ -6,6 +6,7 @@ on:
     branches:
       - master
       - feat/android-apk
+      - feat/android-barcode-scanning
 
 permissions:
   contents: read

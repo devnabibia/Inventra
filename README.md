@@ -8,6 +8,7 @@ Inventra is a Go-based, multi-branch inventory and sales platform for small and 
 
 - Branch and product management
 - Product search, categories, pagination and soft deletion
+- Product barcode registration with tenant-scoped uniqueness and Android POS camera scanning (EAN/UPC and common retail formats)
 - Stock receiving, manager-controlled adjustments and inter-branch transfers
 - Stock movement ledger for traceability and physical stocktakes with variance reconciliation
 - Supplier directory, purchase orders, partial goods receiving and automatic stock updates

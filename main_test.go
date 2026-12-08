@@ -80,6 +80,15 @@ func TestFullFlow(t *testing.T) {
 		"cost_price": 6.05, "reorder_level": 5}, &prod)
 	c.expect(409, "POST", "/products", m{"sku": "A1", "name": "Widget", "unit_price": 1}, nil)
 	c.expect(201, "POST", "/products", m{"sku": "A1", "name": "Different Widget", "unit_price": 1}, &duplicateSKUProduct)
+	var barcoded Product
+	c.expect(201, "POST", "/products", m{"sku": "EAN-001", "barcode": "6001234567890", "name": "Barcode Widget", "unit_price": 25}, &barcoded)
+	if barcoded.Barcode == nil || *barcoded.Barcode != "6001234567890" { t.Fatalf("barcode not returned: %+v", barcoded) }
+	c.expect(409, "POST", "/products", m{"sku": "EAN-002", "barcode": "6001234567890", "name": "Duplicate Barcode", "unit_price": 10}, nil)
+	c.expect(200, "PATCH", "/products/"+itoa(barcoded.ID), m{"barcode": "6001234567891"}, &barcoded)
+	if barcoded.Barcode == nil || *barcoded.Barcode != "6001234567891" { t.Fatalf("barcode update failed: %+v", barcoded) }
+	c.expect(200, "PATCH", "/products/"+itoa(barcoded.ID), m{"barcode": ""}, &barcoded)
+	if barcoded.Barcode != nil { t.Fatalf("barcode clear failed: %+v", barcoded) }
+	c.expect(204, "DELETE", "/products/"+itoa(barcoded.ID), nil, nil)
 	if prod.UnitPrice != 10.10 || prod.CostPrice != 6.05 {
 		t.Fatalf("price round-trip wrong: %+v", prod)
 	}
