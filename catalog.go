@@ -121,16 +121,6 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 		}
 		set.add("name", strings.TrimSpace(*in.Name))
 	}
-	if in.Barcode != nil {
-		value := strings.TrimSpace(*in.Barcode)
-		if len(value) > 100 { return errf(http.StatusUnprocessableEntity, "barcode must be at most 100 characters") }
-		if value == "" {
-			set.add("barcode", nil)
-		} else {
-			if err := ensureProductBarcodeAvailable(s.db, tenantIDFromRequest(r), value, id); err != nil { return err }
-			set.add("barcode", value)
-		}
-	}
 	if in.Address != nil {
 		set.add("address", *in.Address)
 	}
@@ -260,7 +250,7 @@ func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) error {
 	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
-		wh.add(`(name LIKE ? ESCAPE '\' OR sku LIKE ? ESCAPE '\')`, like, like)
+		wh.add(\`(name LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\')\`, like, like, like)
 	}
 	if category != "" {
 		wh.add("category = ?", category)
@@ -315,6 +305,16 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) error {
 			return errf(http.StatusUnprocessableEntity, "name cannot be empty")
 		}
 		set.add("name", strings.TrimSpace(*in.Name))
+	}
+	if in.Barcode != nil {
+		value := strings.TrimSpace(*in.Barcode)
+		if len(value) > 100 { return errf(http.StatusUnprocessableEntity, "barcode must be at most 100 characters") }
+		if value == "" {
+			set.add("barcode", nil)
+		} else {
+			if err := ensureProductBarcodeAvailable(s.db, tenantIDFromRequest(r), value, id); err != nil { return err }
+			set.add("barcode", value)
+		}
 	}
 	if in.Category != nil {
 		set.add("category", *in.Category)
