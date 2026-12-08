@@ -1242,10 +1242,12 @@
       </nav>
       <div class="sidebar-bottom">
         <div class="help-card"><span class="help-icon">✦</span><strong>Keep stock moving</strong><p>Record every receipt and sale to keep your numbers reliable.</p></div>
-        <button class="profile" onclick={() => logout()}>
+        <div class="profile" aria-label="Signed-in account">
           <span class="avatar">{(user?.full_name || 'U').slice(0,1).toUpperCase()}</span>
           <span class="profile-copy"><strong>{user?.full_name || 'Business user'}</strong><small>{user?.role || 'owner'}</small></span>
-          <span class="logout-icon">↗</span>
+        </div>
+        <button class="signout-button sidebar-signout" type="button" onclick={logout} disabled={busy}>
+          <span aria-hidden="true">↪</span> Sign out
         </button>
       </div>
     </aside>
@@ -1253,7 +1255,7 @@
     <main class="main-area">
       <header class="topbar">
         <div class="crumb"><span>Workspace</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
-        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business workspace" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button></div>
+        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business workspace" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button><button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
       </header>
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
