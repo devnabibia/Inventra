@@ -57,7 +57,7 @@ func (s *Server) listStockBatches(w http.ResponseWriter, r *http.Request) error 
 			if err != nil || n < 0 || n > 3650 { return errf(400, "days must be between 0 and 3650") }
 			days = n
 		}
-		wh.add("b.expiry_date IS NOT NULL AND CAST(b.expiry_date AS TEXT) <= ? AND CAST(b.expiry_date AS TEXT) >= ?", time.Now().AddDate(0,0,days).Format("2006-01-02"), time.Now().Format("2006-01-02"))
+		wh.add("b.expiry_date IS NOT NULL AND b.quantity_remaining > 0 AND CAST(b.expiry_date AS TEXT) <= ?", time.Now().AddDate(0,0,days).Format("2006-01-02"))
 	}
 	out, err := queryAll(s.db, scanStockBatch, stockBatchSelect+wh.sql()+
 		" ORDER BY CASE WHEN b.expiry_date IS NULL THEN 1 ELSE 0 END, b.expiry_date, b.id LIMIT ? OFFSET ?",
