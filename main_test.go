@@ -88,6 +88,7 @@ func TestFullFlow(t *testing.T) {
 	if barcoded.Barcode == nil || *barcoded.Barcode != "6001234567891" { t.Fatalf("barcode update failed: %+v", barcoded) }
 	c.expect(200, "PATCH", "/products/"+itoa(barcoded.ID), m{"barcode": ""}, &barcoded)
 	if barcoded.Barcode != nil { t.Fatalf("barcode clear failed: %+v", barcoded) }
+	c.expect(204, "DELETE", "/products/"+itoa(barcoded.ID), nil, nil)
 	if prod.UnitPrice != 10.10 || prod.CostPrice != 6.05 {
 		t.Fatalf("price round-trip wrong: %+v", prod)
 	}
