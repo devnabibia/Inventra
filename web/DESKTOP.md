@@ -40,10 +40,13 @@ Run the Go API separately with `go run .`, then start the Tauri app with:
 
 ```powershell
 cd web
+$env:VITE_API_BASE_URL = "http://localhost:8080"
+npm install
+npm run desktop:icons
 npm run desktop:dev
 ```
 
-For local API development, set `VITE_API_BASE_URL=http://localhost:8080` before running the desktop app. The production desktop workflow builds against the hosted API.
+For local API development, the desktop security policy permits `http://localhost:8080` and the Go API allowlists the Tauri local origin. The production desktop workflow builds against the hosted API.
 
 ## Security and data
 
