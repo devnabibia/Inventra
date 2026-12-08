@@ -40,4 +40,4 @@ The Android build points directly to the production Go API. The API's `CORS_ORIG
 
 The Android app includes a camera-based barcode scanner for POS checkout. The first scan may prompt Google Play services to download its barcode-scanning component; wait for the installation notice, then tap **Scan barcode** again.
 
-Scanned values are matched against the product SKU (and a `barcode` value if the API returns one). To use ordinary retail EAN/UPC labels, encode the product's exact SKU in the barcode until a dedicated product barcode field is added to the catalogue. The manual SKU field remains available on web and mobile if the camera or Google scanner component is unavailable.
+Scanned values are matched against the product's saved barcode first, then its SKU. Owners and managers can save an EAN, UPC or Code 128 value in the optional Barcode field when creating a product (including the quick-create form inside purchase orders). The manual SKU field remains available on web and mobile if the camera or Google scanner component is unavailable.
