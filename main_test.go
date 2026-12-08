@@ -68,7 +68,7 @@ type m = map[string]any
 func TestFullFlow(t *testing.T) {
 	c := newTestClient(t, "")
 	var nbo, ksm Branch
-	var prod Product
+	var prod, duplicateSKUProduct Product
 	c.expect(201, "POST", "/branches", m{"code": "NBO", "name": "Nairobi"}, &nbo)
 	c.expect(201, "POST", "/branches", m{"code": "KSM", "name": "Kisumu"}, &ksm)
 	c.expect(409, "POST", "/branches", m{"code": "NBO", "name": "Dup"}, nil)
@@ -78,7 +78,8 @@ func TestFullFlow(t *testing.T) {
 
 	c.expect(201, "POST", "/products", m{"sku": "A1", "name": "Widget", "unit_price": 10.10,
 		"cost_price": 6.05, "reorder_level": 5}, &prod)
-	c.expect(409, "POST", "/products", m{"sku": "A1", "name": "Dup", "unit_price": 1}, nil)
+	c.expect(409, "POST", "/products", m{"sku": "A1", "name": "Widget", "unit_price": 1}, nil)
+	c.expect(201, "POST", "/products", m{"sku": "A1", "name": "Different Widget", "unit_price": 1}, &duplicateSKUProduct)
 	if prod.UnitPrice != 10.10 || prod.CostPrice != 6.05 {
 		t.Fatalf("price round-trip wrong: %+v", prod)
 	}
@@ -174,8 +175,9 @@ func TestFullFlow(t *testing.T) {
 		t.Fatalf("valuation wrong: %+v", val)
 	}
 
-	// Soft delete: product disappears from default listing and can't be sold.
+	// Soft delete both products; neither should appear in the default listing.
 	c.expect(204, "DELETE", "/products/"+itoa(prod.ID), nil, nil)
+	c.expect(204, "DELETE", "/products/"+itoa(duplicateSKUProduct.ID), nil, nil)
 	var plist []Product
 	c.expect(200, "GET", "/products", nil, &plist)
 	if len(plist) != 0 {
