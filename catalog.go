@@ -121,6 +121,16 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 		}
 		set.add("name", strings.TrimSpace(*in.Name))
 	}
+	if in.Barcode != nil {
+		value := strings.TrimSpace(*in.Barcode)
+		if len(value) > 100 { return errf(http.StatusUnprocessableEntity, "barcode must be at most 100 characters") }
+		if value == "" {
+			set.add("barcode", nil)
+		} else {
+			if err := ensureProductBarcodeAvailable(s.db, tenantIDFromRequest(r), value, id); err != nil { return err }
+			set.add("barcode", value)
+		}
+	}
 	if in.Address != nil {
 		set.add("address", *in.Address)
 	}
@@ -143,6 +153,7 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) error {
 type Product struct {
 	ID           int64   `json:"id"`
 	SKU          string  `json:"sku"`
+	Barcode      *string `json:"barcode"`
 	Name         string  `json:"name"`
 	Category     *string `json:"category"`
 	UnitPrice    float64 `json:"unit_price"`
@@ -153,11 +164,11 @@ type Product struct {
 	unitCents, costCents int64
 }
 
-const productCols = `id, sku, name, category, unit_price_cents, cost_price_cents, reorder_level, is_active`
+const productCols = `id, sku, barcode, name, category, unit_price_cents, cost_price_cents, reorder_level, is_active`
 
 func scanProduct(sc scanner) (*Product, error) {
 	var p Product
-	err := sc.Scan(&p.ID, &p.SKU, &p.Name, &p.Category, &p.unitCents, &p.costCents, &p.ReorderLevel, &p.IsActive)
+	err := sc.Scan(&p.ID, &p.SKU, &p.Barcode, &p.Name, &p.Category, &p.unitCents, &p.costCents, &p.ReorderLevel, &p.IsActive)
 	p.UnitPrice, p.CostPrice = money(p.unitCents), money(p.costCents)
 	return &p, err
 }
@@ -178,9 +189,17 @@ func activeProduct(q dbtx, id, tenantID int64) (*Product, error) {
 	return p, err
 }
 
+func ensureProductBarcodeAvailable(q dbtx, tenantID int64, barcode string, exceptID int64) error {
+	var count int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM products WHERE tenant_id = ? AND lower(barcode) = lower(?) AND id <> ?`, tenantID, barcode, exceptID).Scan(&count); err != nil { return err }
+	if count > 0 { return errf(http.StatusConflict, "barcode is already assigned to another product") }
+	return nil
+}
+
 func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		SKU          string  `json:"sku"`
+		Barcode      *string `json:"barcode"`
 		Name         string  `json:"name"`
 		Category     *string `json:"category"`
 		UnitPrice    float64 `json:"unit_price"`
@@ -191,6 +210,10 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	in.SKU, in.Name = strings.TrimSpace(in.SKU), strings.TrimSpace(in.Name)
+	if in.Barcode != nil {
+		value := strings.TrimSpace(*in.Barcode)
+		if value == "" { in.Barcode = nil } else { in.Barcode = &value }
+	}
 	reorder := int64(10)
 	if in.ReorderLevel != nil {
 		reorder = *in.ReorderLevel
@@ -200,14 +223,19 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 		return errf(http.StatusUnprocessableEntity, "sku is required (max 50 characters)")
 	case in.Name == "":
 		return errf(http.StatusUnprocessableEntity, "name is required")
+	case in.Barcode != nil && len(*in.Barcode) > 100:
+		return errf(http.StatusUnprocessableEntity, "barcode must be at most 100 characters")
 	case !validMoney(in.UnitPrice) || !validMoney(in.CostPrice):
 		return errf(http.StatusUnprocessableEntity, "unit_price and cost_price must be >= 0")
 	case reorder < 0:
 		return errf(http.StatusUnprocessableEntity, "reorder_level must be >= 0")
 	}
-	id, err := insertID(s.db, s.db.dialect, `INSERT INTO products(sku, name, category, unit_price_cents, cost_price_cents, reorder_level, tenant_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		in.SKU, in.Name, in.Category, toCents(in.UnitPrice), toCents(in.CostPrice), reorder, tenantIDFromRequest(r))
+	if in.Barcode != nil {
+		if err := ensureProductBarcodeAvailable(s.db, tenantIDFromRequest(r), *in.Barcode, 0); err != nil { return err }
+	}
+	id, err := insertID(s.db, s.db.dialect, `INSERT INTO products(sku, barcode, name, category, unit_price_cents, cost_price_cents, reorder_level, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.SKU, in.Barcode, in.Name, in.Category, toCents(in.UnitPrice), toCents(in.CostPrice), reorder, tenantIDFromRequest(r))
 	if err != nil { return err }
 	p, err := getProduct(s.db, id, tenantIDFromRequest(r))
 	if err != nil {
@@ -268,6 +296,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) error {
 	}
 	var in struct {
 		Name         *string  `json:"name"`
+		Barcode      *string  `json:"barcode"`
 		Category     *string  `json:"category"`
 		UnitPrice    *float64 `json:"unit_price"`
 		CostPrice    *float64 `json:"cost_price"`
