@@ -16,8 +16,10 @@ CREATE TABLE IF NOT EXISTS stock_batches (
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP::text,
   UNIQUE (tenant_id, branch_id, product_id, batch_number),
-  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id) ON DELETE CASCADE
+  CONSTRAINT stock_batches_branch_same_tenant_fk
+    FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id) ON DELETE CASCADE,
+  CONSTRAINT stock_batches_product_same_tenant_fk
+    FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_batches_expiry
