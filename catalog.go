@@ -235,7 +235,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) error {
 }
 
 func escapeLike(s string) string {
-	return strings.NewReplacer(``, `\`, `%`, `\%`, `_`, `\_`).Replace(s)
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) error {
@@ -250,7 +250,7 @@ func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) error {
 	wh.add("tenant_id = ?", tenantIDFromRequest(r))
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
-		wh.add(`(name LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\')`, like, like, like)
+				wh.add(`(name LIKE ? ESCAPE '\' OR sku LIKE ? ESCAPE '\' OR barcode LIKE ? ESCAPE '\')`, like, like, like)
 	}
 	if category != "" {
 		wh.add("category = ?", category)
