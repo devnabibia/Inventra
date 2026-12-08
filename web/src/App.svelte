@@ -35,6 +35,8 @@
   let supplierForm = { name: '', contact_name: '', email: '', phone: '', tax_number: '', address: '', notes: '' };
   let purchaseOrderForm = { supplier_id: '', branch_id: '', notes: '' };
   let purchaseOrderItems = [{ product_id: '', quantity: 1, unit_cost: '' }];
+  let showPurchaseProductForm = false;
+  let purchaseProductForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
   let purchaseOrderSearch = '';
   let purchaseOrderStatus = 'all';
   let receivingOrder = null;
@@ -445,6 +447,43 @@
       purchaseOrderForm = { ...purchaseOrderForm, notes: '' };
       purchaseOrderItems = [{ product_id: products[0]?.id ? String(products[0].id) : '', quantity: 1, unit_cost: '' }];
       await loadPurchasing();
+    } catch (err) { error = err.message; }
+    finally { busy = false; }
+  }
+
+  async function createPurchaseProduct() {
+    error = ''; notice = '';
+    const sku = purchaseProductForm.sku.trim();
+    const name = purchaseProductForm.name.trim();
+    if (!sku || !name) { error = 'Enter both a product name and SKU.'; return; }
+    if (purchaseProductForm.unit_price === '' || purchaseProductForm.cost_price === '') {
+      error = 'Enter the selling price and purchase cost for this product.';
+      return;
+    }
+    busy = true;
+    try {
+      await api('/products', { method: 'POST', body: JSON.stringify({
+        ...purchaseProductForm,
+        sku,
+        name,
+        category: purchaseProductForm.category.trim(),
+        unit_price: Number(purchaseProductForm.unit_price),
+        cost_price: Number(purchaseProductForm.cost_price),
+        reorder_level: Number(purchaseProductForm.reorder_level)
+      }) });
+      await refreshData();
+      const createdProduct = products.find(product =>
+        String(product.sku).toLowerCase() === sku.toLowerCase() &&
+        String(product.name).toLowerCase() === name.toLowerCase()
+      );
+      if (!createdProduct) throw new Error('Product was saved, but it could not be loaded into this order. Refresh products and try again.');
+      purchaseOrderItems = [
+        ...purchaseOrderItems.filter(line => line.product_id),
+        { product_id: String(createdProduct.id), quantity: 1, unit_cost: String(purchaseProductForm.cost_price) }
+      ];
+      purchaseProductForm = { sku: '', name: '', category: '', unit_price: '', cost_price: '', reorder_level: 10 };
+      showPurchaseProductForm = false;
+      notice = createdProduct.name + ' was added to the catalogue and this purchase order.';
     } catch (err) { error = err.message; }
     finally { busy = false; }
   }
@@ -1241,7 +1280,23 @@
                 <form class="form-stack compact" onsubmit={createPurchaseOrder}>
                   <label>Supplier<select bind:value={purchaseOrderForm.supplier_id} required><option value="">Choose supplier</option>{#each suppliers.filter(item => item.is_active) as supplier}<option value={supplier.id}>{supplier.name}</option>{/each}</select></label>
                   <label>Receive at branch<select bind:value={purchaseOrderForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
-                  <div class="purchase-lines-heading"><strong>Order items</strong><button type="button" class="text-button" onclick={addPurchaseOrderLine} disabled={!products.length}>+ Add item</button></div>
+                  <div class="purchase-lines-heading"><strong>Order items</strong><div class="table-actions"><button type="button" class="text-button" onclick={() => showPurchaseProductForm = !showPurchaseProductForm}>＋ New product</button><button type="button" class="text-button" onclick={addPurchaseOrderLine} disabled={!products.length}>+ Add item</button></div></div>
+                  {#if showPurchaseProductForm}
+                    <div class="purchase-line purchase-quick-product">
+                      <div class="panel-heading"><div><strong>Add a new catalogue product</strong><p>Save it without leaving this purchase order. It will be inserted into the order automatically.</p></div><button type="button" class="text-button" onclick={() => showPurchaseProductForm = false}>Close</button></div>
+                      <label>Product name<input bind:value={purchaseProductForm.name} maxlength="160" placeholder="e.g. Maize flour 2kg" required /></label>
+                      <div class="field-row">
+                        <label>SKU<input bind:value={purchaseProductForm.sku} maxlength="80" placeholder="e.g. MF-002" required /></label>
+                        <label>Category<input bind:value={purchaseProductForm.category} maxlength="80" placeholder="e.g. Flour" /></label>
+                      </div>
+                      <div class="field-row">
+                        <label>Purchase cost (KES)<input type="number" min="0" step="0.01" bind:value={purchaseProductForm.cost_price} required /></label>
+                        <label>Selling price (KES)<input type="number" min="0" step="0.01" bind:value={purchaseProductForm.unit_price} required /></label>
+                      </div>
+                      <label>Low-stock alert quantity<input type="number" min="0" max="10000000" step="1" bind:value={purchaseProductForm.reorder_level} /></label>
+                      <button type="button" class="btn secondary" onclick={createPurchaseProduct} disabled={busy || !purchaseProductForm.name.trim() || !purchaseProductForm.sku.trim() || purchaseProductForm.cost_price === '' || purchaseProductForm.unit_price === ''}>Save product & add to order →</button>
+                    </div>
+                  {/if}
                   {#each purchaseOrderItems as line, i}
                     <div class="purchase-line">
                       <label>Product<select bind:value={line.product_id} required><option value="">Choose product</option>{#each products as product}<option value={product.id}>{product.name} · {product.sku}</option>{/each}</select></label>
