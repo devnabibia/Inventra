@@ -611,3 +611,13 @@ input:focus, select:focus, textarea:focus {
  .cart-line{grid-template-columns:minmax(0,1fr) 70px auto 14px}
  .quantity-control{grid-template-columns:23px 32px 23px;gap:2px}
 }
+
+/* Multi-line purchase order builder */
+.purchase-lines-toolbar{align-items:flex-start;gap:16px;padding:12px 0 8px;border-bottom:1px solid #edf0f5}
+.purchase-lines-toolbar>div:first-child{display:grid;gap:4px}
+.purchase-lines-toolbar small{color:#718096;font-size:11px;font-weight:400}
+.purchase-line-count{display:inline-flex;align-items:center;width:max-content;padding:3px 8px;border-radius:999px;background:#edf3ff;color:#3158a5;font-size:11px;font-weight:700}
+.purchase-line-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.purchase-order-submit{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px}
+.purchase-order-submit>span{color:#718096;font-size:11px;font-weight:600}
+@media(max-width:760px){.purchase-lines-toolbar{flex-direction:column}.purchase-line-actions{justify-content:flex-start;width:100%}.purchase-order-submit{align-items:stretch;flex-direction:column}.purchase-order-submit .btn{width:100%}}

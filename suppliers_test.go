@@ -14,6 +14,25 @@ func TestSupplierPurchaseOrderReceivingLifecycle(t *testing.T) {
 	c.expect(201, "POST", "/suppliers", m{"name":"Tea Wholesalers","phone":"0700000000"}, &supplier)
 	if supplier.Name != "Tea Wholesalers" || !supplier.IsActive { t.Fatalf("unexpected supplier: %+v", supplier) }
 
+	// A single purchase order must support more than ten distinct products.
+	manyLines := make([]m, 0, 12)
+	for i := 1; i <= 12; i++ {
+		var extra Product
+		c.expect(201, "POST", "/products", m{
+			"sku": "PO-ITEM-" + itoa(int64(i)), "name": "PO item " + itoa(int64(i)),
+			"unit_price": 10, "cost_price": 7,
+		}, &extra)
+		manyLines = append(manyLines, m{"product_id": extra.ID, "quantity": 1, "unit_cost": 7})
+	}
+	var largeOrder PurchaseOrder
+	c.expect(201, "POST", "/purchase-orders", m{
+		"supplier_id": supplier.ID, "branch_id": branch.ID, "items": manyLines,
+	}, &largeOrder)
+	if len(largeOrder.Items) != 12 {
+		t.Fatalf("expected 12 product lines in one PO, got %d", len(largeOrder.Items))
+	}
+	c.expect(200, "POST", "/purchase-orders/"+itoa(largeOrder.ID)+"/cancel", nil, &largeOrder)
+
 	var order PurchaseOrder
 	c.expect(201, "POST", "/purchase-orders", m{
 		"supplier_id":supplier.ID, "branch_id":branch.ID,
