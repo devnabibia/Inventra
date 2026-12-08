@@ -41,11 +41,30 @@ func scanMovement(r *sql.Rows) (Movement, error) {
 // Decrements are a single conditional UPDATE, so quantity can never go negative
 // (a CHECK constraint backs this up). Call inside a transaction.
 func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref string, note *string) (int64, error) {
+	stockBefore := int64(0)
+	if delta < 0 {
+		err := q.QueryRow(`SELECT quantity FROM stock WHERE branch_id=? AND product_id=? AND tenant_id=?`, branchID, productID, tenantID).Scan(&stockBefore)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
+			}
+			return 0, err
+		}
+		if stockBefore < -delta {
+			return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
+		}
+		if err := syncStockBatches(q, tenantID, branchID, productID, delta, mtype, ref, note, stockBefore); err != nil {
+			return 0, err
+		}
+	}
 	if delta > 0 {
 		_, err := q.Exec(`INSERT INTO stock(branch_id, product_id, quantity, tenant_id) VALUES (?, ?, ?, ?)
 			ON CONFLICT(branch_id, product_id) DO UPDATE SET quantity = stock.quantity + EXCLUDED.quantity`,
 			branchID, productID, delta, tenantID)
 		if err != nil {
+			return 0, err
+		}
+		if err := syncStockBatches(q, tenantID, branchID, productID, delta, mtype, ref, note, 0); err != nil {
 			return 0, err
 		}
 	} else {
@@ -59,9 +78,13 @@ func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref 
 			return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
 		}
 	}
+	movementType := mtype
+	if movementType == "batch_receive" {
+		movementType = "receive"
+	}
 	return insertID(q, databaseDialect(q), `INSERT INTO stock_movements(branch_id, product_id, type, quantity_change, reference, note, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		branchID, productID, mtype, delta, nz(ref), note, ts(time.Now()), tenantID)
+		branchID, productID, movementType, delta, nz(ref), note, ts(time.Now()), tenantID)
 }
 
 func movementsByID(q dbtx, tenantID int64, ids ...int64) ([]Movement, error) {
