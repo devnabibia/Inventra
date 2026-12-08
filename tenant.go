@@ -88,6 +88,24 @@ func ensureTenantFoundation(db *sql.DB) error {
 			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_suppliers_tenant_name ON suppliers(tenant_id,name)`,
+		`CREATE TABLE IF NOT EXISTS stock_batches (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+			product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+			batch_number TEXT NOT NULL,
+			quantity_received INTEGER NOT NULL CHECK(quantity_received > 0),
+			quantity_remaining INTEGER NOT NULL CHECK(quantity_remaining >= 0 AND quantity_remaining <= quantity_received),
+			received_at TEXT NOT NULL,
+			expiry_date TEXT,
+			notes TEXT,
+			created_at TEXT NOT NULL,
+			UNIQUE(tenant_id,branch_id,product_id,batch_number)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_stock_batches_expiry ON stock_batches(tenant_id,expiry_date)`,
+		`CREATE INDEX IF NOT EXISTS idx_stock_batches_product_branch ON stock_batches(tenant_id,branch_id,product_id,expiry_date)`,
+		`CREATE INDEX IF NOT EXISTS idx_stock_batches_supplier ON stock_batches(tenant_id,supplier_id)`,
 		`CREATE TABLE IF NOT EXISTS purchase_orders (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
