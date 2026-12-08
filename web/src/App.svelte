@@ -495,8 +495,16 @@
     finally { busy = false; }
   }
 
-  function addPurchaseOrderLine() {
-    purchaseOrderItems = [...purchaseOrderItems, { product_id: products[0]?.id ? String(products[0].id) : '', quantity: 1, unit_cost: '' }];
+  function addPurchaseOrderLine(count = 1) {
+    const remaining = 200 - purchaseOrderItems.length;
+    const addCount = Math.min(Math.max(1, Number(count) || 1), remaining);
+    if (addCount <= 0) { error = 'A purchase order can contain up to 200 product lines.'; return; }
+    const newLines = Array.from({ length: addCount }, () => ({
+      product_id: '', quantity: 1, unit_cost: ''
+    }));
+    purchaseOrderItems = [...purchaseOrderItems, ...newLines];
+    error = '';
+    notice = addCount === 1 ? 'Product line added.' : `${addCount} product lines added.`;
   }
 
   function removePurchaseOrderLine(index) {
@@ -1280,7 +1288,7 @@
                 <form class="form-stack compact" onsubmit={createPurchaseOrder}>
                   <label>Supplier<select bind:value={purchaseOrderForm.supplier_id} required><option value="">Choose supplier</option>{#each suppliers.filter(item => item.is_active) as supplier}<option value={supplier.id}>{supplier.name}</option>{/each}</select></label>
                   <label>Receive at branch<select bind:value={purchaseOrderForm.branch_id} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
-                  <div class="purchase-lines-heading"><strong>Order items</strong><div class="table-actions"><button type="button" class="text-button" onclick={() => showPurchaseProductForm = !showPurchaseProductForm}>＋ New product</button><button type="button" class="text-button" onclick={addPurchaseOrderLine} disabled={!products.length}>+ Add item</button></div></div>
+                  <div class="purchase-lines-heading purchase-lines-toolbar"><div><strong>Products in this PO</strong><span class="purchase-line-count">{purchaseOrderItems.length} / 200 lines</span><small>Add all the products you need before creating this purchase order.</small></div><div class="table-actions purchase-line-actions"><button type="button" class="text-button" onclick={() => addPurchaseOrderLine(10)} disabled={purchaseOrderItems.length >= 200}>+ Add 10 lines</button><button type="button" class="text-button" onclick={() => addPurchaseOrderLine(1)} disabled={purchaseOrderItems.length >= 200}>+ Add one</button><button type="button" class="text-button" onclick={() => showPurchaseProductForm = !showPurchaseProductForm}>＋ New product</button></div></div>
                   {#if showPurchaseProductForm}
                     <div class="purchase-line purchase-quick-product">
                       <div class="panel-heading"><div><strong>Add a new catalogue product</strong><p>Save it without leaving this purchase order. It will be inserted into the order automatically.</p></div><button type="button" class="text-button" onclick={() => showPurchaseProductForm = false}>Close</button></div>
@@ -1305,7 +1313,7 @@
                     </div>
                   {/each}
                   <label>Order notes (optional)<textarea bind:value={purchaseOrderForm.notes} rows="2" placeholder="Delivery date, terms or reference"></textarea></label>
-                  <button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length || purchaseOrderItems.some(line => !line.product_id || Number(line.quantity) < 1 || line.unit_cost === '')}>Create draft order →</button>
+                  <div class="purchase-order-submit"><span>{purchaseOrderItems.filter(line => line.product_id && Number(line.quantity) > 0 && line.unit_cost !== '').length} of {purchaseOrderItems.length} lines ready</span><button class="btn primary" disabled={busy || !suppliers.some(item => item.is_active) || !branches.length || !products.length || purchaseOrderItems.some(line => !line.product_id || Number(line.quantity) < 1 || line.unit_cost === '')}>Create draft PO ({purchaseOrderItems.length} products) →</button></div>
                 </form>
               {:else}<p class="muted">Only owners and managers can create purchase orders.</p>{/if}
             </article>
