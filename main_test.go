@@ -1,6 +1,7 @@
 package main
 
 import (
+	"time"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -388,5 +389,126 @@ func TestConcurrentSaleRetriesAreIdempotent(t *testing.T) {
 	c.expect(200, "GET", "/stock", nil, &stock)
 	if len(stock) != 1 || stock[0].Quantity != 9 {
 		t.Fatalf("stock after retries = %+v, want one unit deducted", stock)
+	}
+}
+
+func TestStockBatchReceiptAndExpiryListing(t *testing.T) {
+	c := newTestClient(t, "")
+	var branch Branch
+	var product Product
+	c.expect(201, "POST", "/branches", m{"code":"BATCH1","name":"Batch branch"}, &branch)
+	c.expect(201, "POST", "/products", m{"sku":"BATCH-SKU","name":"Perishable item","unit_price":12}, &product)
+
+	var batch StockBatch
+	c.expect(201, "POST", "/stock/batches", m{
+		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-001",
+		"quantity":8,"expiry_date":time.Now().AddDate(0,0,5).Format("2006-01-02"),
+	}, &batch)
+	if batch.BatchNumber != "LOT-001" || batch.QuantityReceived != 8 || batch.QuantityRemaining != 8 {
+		t.Fatalf("unexpected batch response: %+v", batch)
+	}
+	var inventory []StockOut
+	c.expect(200, "GET", "/stock?branch_id="+itoa(branch.ID)+"&product_id="+itoa(product.ID), nil, &inventory)
+	if len(inventory)!=1 || inventory[0].Quantity!=8 {
+		t.Fatalf("aggregate stock not updated with batch: %+v",inventory)
+	}
+	c.expect(409, "POST", "/stock/batches", m{
+		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-001","quantity":2,
+	}, nil)
+	var expiring []StockBatch
+	c.expect(200, "GET", "/stock/batches?expiring=true&days=10", nil, &expiring)
+	if len(expiring)!=1 || expiring[0].ID!=batch.ID {
+		t.Fatalf("expiry listing did not return received batch: %+v",expiring)
+	}
+	c.expect(422, "POST", "/stock/batches", m{
+		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"BAD-DATE","quantity":2,"expiry_date":"tomorrow",
+	}, nil)
+}
+
+
+func TestStockBatchFEFOAndExpiredStockProtection(t *testing.T) {
+	c := newTestClient(t, "")
+	var branch Branch
+	var product Product
+	c.expect(201, "POST", "/branches", m{"code":"LOT-1","name":"Lot Branch"}, &branch)
+	c.expect(201, "POST", "/products", m{"sku":"LOT-1","name":"Lot Product","unit_price":10,"cost_price":4}, &product)
+
+	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	nextWeek := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
+	var first, second StockBatch
+	c.expect(201, "POST", "/stock/batches", m{"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-EARLY","quantity":2,"expiry_date":tomorrow}, &first)
+	c.expect(201, "POST", "/stock/batches", m{"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-LATE","quantity":3,"expiry_date":nextWeek}, &second)
+
+	var sale Sale
+	c.expect(201, "POST", "/sales", m{"branch_id":branch.ID,"items":[]m{{"product_id":product.ID,"quantity":3}}}, &sale)
+	var batches []StockBatch
+	c.expect(200, "GET", "/stock/batches?branch_id="+itoa(branch.ID)+"&product_id="+itoa(product.ID), nil, &batches)
+	remaining := map[string]int64{}
+	var batchTotal int64
+	for _, batch := range batches {
+		remaining[batch.BatchNumber] = batch.QuantityRemaining
+		batchTotal += batch.QuantityRemaining
+	}
+	if remaining["LOT-EARLY"] != 0 || remaining["LOT-LATE"] != 2 || batchTotal != 2 {
+		t.Fatalf("FEFO allocation was incorrect: %+v", batches)
+	}
+
+	// An expired lot cannot be sold when there is no untracked legacy stock.
+	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	var expiredProduct Product
+	c.expect(201, "POST", "/products", m{"sku":"LOT-EXPIRED","name":"Expired Product","unit_price":5}, &expiredProduct)
+	c.expect(201, "POST", "/stock/batches", m{"branch_id":branch.ID,"product_id":expiredProduct.ID,"batch_number":"LOT-OLD","quantity":2,"expiry_date":yesterday}, nil)
+	c.expect(409, "POST", "/sales", m{"branch_id":branch.ID,"items":[]m{{"product_id":expiredProduct.ID,"quantity":1}}}, nil)
+	var stock []StockOut
+	c.expect(200, "GET", "/stock?branch_id="+itoa(branch.ID)+"&product_id="+itoa(expiredProduct.ID), nil, &stock)
+	if len(stock) != 1 || stock[0].Quantity != 2 {
+		t.Fatalf("rejected expired sale changed aggregate stock: %+v", stock)
+	}
+}
+
+
+func TestStockBatchLineageAcrossReturnsAndTransfers(t *testing.T) {
+	c := newTestClient(t, "")
+	var source, destination Branch
+	var product Product
+	c.expect(201,"POST","/branches",m{"code":"LIN-A","name":"Lineage source"},&source)
+	c.expect(201,"POST","/branches",m{"code":"LIN-B","name":"Lineage destination"},&destination)
+	c.expect(201,"POST","/products",m{"sku":"LIN-001","name":"Lineage item","unit_price":20,"cost_price":8},&product)
+
+	expiry := time.Now().AddDate(0,2,0).Format("2006-01-02")
+	var batch StockBatch
+	c.expect(201,"POST","/stock/batches",m{"branch_id":source.ID,"product_id":product.ID,"batch_number":"ORIGINAL-LOT","quantity":8,"expiry_date":expiry},&batch)
+
+	var sale Sale
+	c.expect(201,"POST","/sales",m{"branch_id":source.ID,"items":[]m{{"product_id":product.ID,"quantity":2}}},&sale)
+	if len(sale.Items)!=1 { t.Fatalf("sale items missing: %+v",sale) }
+	c.expect(201,"POST","/sales/"+itoa(sale.ID)+"/returns",m{
+		"reason":"Customer returned unopened item","refund_method":"cash",
+		"items":[]m{{"sale_item_id":sale.Items[0].ID,"quantity":1}},
+	},nil)
+	var sourceLots []StockBatch
+	c.expect(200,"GET","/stock/batches?branch_id="+itoa(source.ID)+"&product_id="+itoa(product.ID),nil,&sourceLots)
+	if len(sourceLots)!=1 || sourceLots[0].BatchNumber!="ORIGINAL-LOT" || sourceLots[0].QuantityRemaining!=7 || sourceLots[0].ExpiryDate==nil || *sourceLots[0].ExpiryDate!=expiry {
+		t.Fatalf("return did not restore original lot: %+v",sourceLots)
+	}
+	var voidedSale Sale
+	c.expect(201,"POST","/sales",m{"branch_id":source.ID,"items":[]m{{"product_id":product.ID,"quantity":1}}},&voidedSale)
+	c.expect(200,"POST","/sales/"+itoa(voidedSale.ID)+"/void",nil,&voidedSale)
+	c.expect(200,"GET","/stock/batches?branch_id="+itoa(source.ID)+"&product_id="+itoa(product.ID),nil,&sourceLots)
+	if len(sourceLots)!=1 || sourceLots[0].BatchNumber!="ORIGINAL-LOT" || sourceLots[0].QuantityRemaining!=7 {
+		t.Fatalf("void did not restore original lot: %+v",sourceLots)
+	}
+
+	var transfer StockTransfer
+	c.expect(201,"POST","/stock/transfers",m{
+		"from_branch_id":source.ID,"to_branch_id":destination.ID,"product_id":product.ID,"quantity":3,
+	},&transfer)
+	c.expect(200,"POST","/stock/transfers/"+itoa(transfer.ID)+"/approve",nil,nil)
+	c.expect(200,"POST","/stock/transfers/"+itoa(transfer.ID)+"/dispatch",nil,nil)
+	c.expect(200,"POST","/stock/transfers/"+itoa(transfer.ID)+"/receive",m{"quantity":2},nil)
+	var destinationLots []StockBatch
+	c.expect(200,"GET","/stock/batches?branch_id="+itoa(destination.ID)+"&product_id="+itoa(product.ID),nil,&destinationLots)
+	if len(destinationLots)!=1 || destinationLots[0].BatchNumber!="ORIGINAL-LOT" || destinationLots[0].QuantityRemaining!=2 || destinationLots[0].ExpiryDate==nil || *destinationLots[0].ExpiryDate!=expiry {
+		t.Fatalf("transfer did not preserve source lot identity/expiry: %+v",destinationLots)
 	}
 }

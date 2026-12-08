@@ -137,6 +137,14 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureSQLiteStockBatches(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureSQLiteStockBatchLineage(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -235,6 +243,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /purchase-orders/{id}/cancel", s.requireRoles(wrap(s.cancelPurchaseOrder), "owner", "manager"))
 
 	mux.HandleFunc("GET /stock", wrap(s.listStock))
+	mux.HandleFunc("GET /stock/batches", wrap(s.listStockBatches))
+	mux.HandleFunc("POST /stock/batches", s.requireRoles(wrap(s.receiveStockBatch), "owner", "manager"))
 	mux.HandleFunc("POST /stock/receive", wrap(s.receiveStock))
 	mux.HandleFunc("POST /stocktakes", s.requireRoles(wrap(s.createStocktake), "owner", "manager"))
 	mux.HandleFunc("GET /stocktakes", wrap(s.listStocktakes))

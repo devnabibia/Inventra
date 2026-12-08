@@ -41,11 +41,34 @@ func scanMovement(r *sql.Rows) (Movement, error) {
 // Decrements are a single conditional UPDATE, so quantity can never go negative
 // (a CHECK constraint backs this up). Call inside a transaction.
 func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref string, note *string) (int64, error) {
+	stockBefore := int64(0)
+	if delta < 0 {
+		lock := ""
+		if databaseDialect(q) == "postgres" {
+			lock = " FOR UPDATE"
+		}
+		err := q.QueryRow(`SELECT quantity FROM stock WHERE branch_id=? AND product_id=? AND tenant_id=?`+lock, branchID, productID, tenantID).Scan(&stockBefore)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
+			}
+			return 0, err
+		}
+		if stockBefore < -delta {
+			return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
+		}
+		if err := syncStockBatches(q, tenantID, branchID, productID, delta, mtype, ref, note, stockBefore); err != nil {
+			return 0, err
+		}
+	}
 	if delta > 0 {
 		_, err := q.Exec(`INSERT INTO stock(branch_id, product_id, quantity, tenant_id) VALUES (?, ?, ?, ?)
 			ON CONFLICT(branch_id, product_id) DO UPDATE SET quantity = stock.quantity + EXCLUDED.quantity`,
 			branchID, productID, delta, tenantID)
 		if err != nil {
+			return 0, err
+		}
+		if err := syncStockBatches(q, tenantID, branchID, productID, delta, mtype, ref, note, 0); err != nil {
 			return 0, err
 		}
 	} else {
@@ -59,9 +82,13 @@ func changeStock(q dbtx, tenantID, branchID, productID, delta int64, mtype, ref 
 			return 0, errf(http.StatusConflict, "insufficient stock for product %d at branch %d", productID, branchID)
 		}
 	}
+	movementType := mtype
+	if movementType == "batch_receive" {
+		movementType = "receive"
+	}
 	return insertID(q, databaseDialect(q), `INSERT INTO stock_movements(branch_id, product_id, type, quantity_change, reference, note, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		branchID, productID, mtype, delta, nz(ref), note, ts(time.Now()), tenantID)
+		branchID, productID, movementType, delta, nz(ref), note, ts(time.Now()), tenantID)
 }
 
 func movementsByID(q dbtx, tenantID int64, ids ...int64) ([]Movement, error) {
@@ -174,6 +201,11 @@ func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusCreated, ms)
 }
 
+func noteString(note *string) string {
+	if note == nil { return "" }
+	return *note
+}
+
 func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		FromBranchID int64   `json:"from_branch_id"`
@@ -203,6 +235,16 @@ func (s *Server) transferStock(w http.ResponseWriter, r *http.Request) error {
 		if _, err = activeProduct(tx, in.ProductID, tenantIDFromRequest(r)); err != nil {
 			return
 		}
+		now := ts(time.Now())
+		// Register the one-step transfer so batch allocations can preserve the
+		// source lot number, supplier and expiry at the destination branch.
+		_, err = insertID(tx, databaseDialect(tx), `INSERT INTO stock_transfers
+			(tenant_id,transfer_number,from_branch_id,to_branch_id,product_id,quantity_requested,
+			 quantity_dispatched,quantity_received,status,notes,created_at,updated_at,approved_at,dispatched_at,completed_at)
+			VALUES(?,?,?,?,?,?,?,?, 'received',?,?,?,?,?,?)`,
+			tenantIDFromRequest(r), ref, in.FromBranchID, in.ToBranchID, in.ProductID, in.Quantity,
+			in.Quantity, in.Quantity, nz(noteString(in.Note)), now, now, now, now, now)
+		if err != nil { return }
 		if outID, err = changeStock(tx, tenantIDFromRequest(r), in.FromBranchID, in.ProductID, -in.Quantity, "transfer_out", ref, in.Note); err != nil {
 			return
 		}
