@@ -1,5 +1,7 @@
 <script>
   import { onMount } from 'svelte';
+  import { Capacitor } from '@capacitor/core';
+  import { BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
   import { mountReactInsights } from './react-insights';
   import PlatformAdmin from './components/PlatformAdmin.svelte';
   import { queueSale, queuedSales, updateQueuedSale, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
@@ -828,12 +830,56 @@
     posCart = posCart.map(item => item.product_id === productId ? { ...item, quantity: next } : item);
   }
 
+  function addBarcodeValue(rawValue) {
+    const value = String(rawValue || '').trim().toLowerCase();
+    if (!value) return;
+    const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
+    if (!product) { error = `No product matches “${rawValue}”. Scan a barcode encoded with the product SKU, or enter the SKU manually.`; return; }
+    addToCart(product);
+    if (!error) notice = `${product.name} added to the cart.`;
+    posBarcode = '';
+  }
+
   function addBarcodeProduct(event) {
     event.preventDefault();
-    const value = posBarcode.trim().toLowerCase();
-    const product = products.find(item => [item.sku, item.barcode].some(code => String(code || '').trim().toLowerCase() === value));
-    if (!product) { error = 'No product matches that barcode or SKU.'; return; }
-    addToCart(product); posBarcode = '';
+    addBarcodeValue(posBarcode);
+  }
+
+  async function scanProductBarcode() {
+    if (!posShift || busy) return;
+    if (!Capacitor.isNativePlatform()) {
+      error = 'Camera scanning is available in the Inventra Android app. You can still enter a product SKU here.';
+      return;
+    }
+    busy = true; error = ''; notice = '';
+    try {
+      const support = await BarcodeScanner.isSupported();
+      if (!support.supported) {
+        error = 'This device does not support barcode scanning. Enter the product SKU manually.';
+        return;
+      }
+      if (Capacitor.getPlatform() === 'android') {
+        const module = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable();
+        if (!module.available) {
+          await BarcodeScanner.installGoogleBarcodeScannerModule();
+          notice = 'The Google barcode scanner component is being installed. Tap Scan barcode again when the installation finishes.';
+          return;
+        }
+      }
+      const result = await BarcodeScanner.scan();
+      const scanned = result.barcodes?.find(item => item.rawValue || item.displayValue);
+      const value = scanned?.rawValue || scanned?.displayValue || '';
+      if (!value) {
+        notice = 'No barcode was scanned. You can try again or enter the SKU manually.';
+        return;
+      }
+      posBarcode = value;
+      addBarcodeValue(value);
+    } catch (err) {
+      error = err?.message || 'Unable to open the barcode scanner. Enter the SKU manually.';
+    } finally {
+      busy = false;
+    }
   }
 
   function addPaymentLine() {
@@ -1406,7 +1452,7 @@
           <section class="pos-layout">
             <article class="panel pos-catalogue">
               <div class="panel-heading"><div><h3>Products</h3><p>Select a product to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
-              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button></form>
+              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button><button type="button" class="btn secondary" onclick={scanProductBarcode} disabled={!posShift || busy}>⌗ Scan barcode</button></form>
               <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
               <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
               <div class="pos-products">
