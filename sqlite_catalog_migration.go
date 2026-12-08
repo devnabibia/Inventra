@@ -97,3 +97,27 @@ func migrateTenantScopedCatalogKeys(db *sql.DB) error {
 	if violations != 0 { return fmt.Errorf("SQLite catalog migration left %d foreign-key violations", violations) }
 	return nil
 }
+
+
+// ensureProductBarcodeColumn upgrades existing SQLite catalogues without rebuilding product rows.
+func ensureProductBarcodeColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(products)`)
+	if err != nil { return fmt.Errorf("inspect product columns: %w", err) }
+	found := false
+	for rows.Next() {
+		var cid, notnull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notnull, &defaultValue, &primaryKey); err != nil { rows.Close(); return fmt.Errorf("read product columns: %w", err) }
+		if name == "barcode" { found = true }
+	}
+	if err := rows.Err(); err != nil { rows.Close(); return err }
+	rows.Close()
+	if !found {
+		if _, err := db.Exec(`ALTER TABLE products ADD COLUMN barcode TEXT`); err != nil { return fmt.Errorf("add product barcode column: %w", err) }
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_products_tenant_barcode ON products(tenant_id, lower(barcode)) WHERE barcode IS NOT NULL AND trim(barcode) <> ''`); err != nil {
+		return fmt.Errorf("index tenant product barcodes: %w", err)
+	}
+	return nil
+}
