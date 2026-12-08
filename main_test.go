@@ -1,6 +1,7 @@
 package main
 
 import (
+	"time"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -389,4 +390,37 @@ func TestConcurrentSaleRetriesAreIdempotent(t *testing.T) {
 	if len(stock) != 1 || stock[0].Quantity != 9 {
 		t.Fatalf("stock after retries = %+v, want one unit deducted", stock)
 	}
+}
+
+func TestStockBatchReceiptAndExpiryListing(t *testing.T) {
+	c := newTestClient(t, "")
+	var branch Branch
+	var product Product
+	c.expect(201, "POST", "/branches", m{"code":"BATCH1","name":"Batch branch"}, &branch)
+	c.expect(201, "POST", "/products", m{"sku":"BATCH-SKU","name":"Perishable item","unit_price":12}, &product)
+
+	var batch StockBatch
+	c.expect(201, "POST", "/stock/batches", m{
+		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-001",
+		"quantity":8,"expiry_date":time.Now().AddDate(0,0,5).Format("2006-01-02"),
+	}, &batch)
+	if batch.BatchNumber != "LOT-001" || batch.QuantityReceived != 8 || batch.QuantityRemaining != 8 {
+		t.Fatalf("unexpected batch response: %+v", batch)
+	}
+	var inventory []StockOut
+	c.expect(200, "GET", "/stock?branch_id="+itoa(branch.ID)+"&product_id="+itoa(product.ID), nil, &inventory)
+	if len(inventory)!=1 || inventory[0].Quantity!=8 {
+		t.Fatalf("aggregate stock not updated with batch: %+v",inventory)
+	}
+	c.expect(409, "POST", "/stock/batches", m{
+		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"LOT-001","quantity":2,
+	}, nil)
+	var expiring []StockBatch
+	c.expect(200, "GET", "/stock/batches?expiring=true&days=10", nil, &expiring)
+	if len(expiring)!=1 || expiring[0].ID!=batch.ID {
+		t.Fatalf("expiry listing did not return received batch: %+v",expiring)
+	}
+	c.expect(422, "POST", "/stock/batches", m{
+		"branch_id":branch.ID,"product_id":product.ID,"batch_number":"BAD-DATE","quantity":2,"expiry_date":"tomorrow",
+	}, nil)
 }
