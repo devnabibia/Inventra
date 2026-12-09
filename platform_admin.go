@@ -38,7 +38,7 @@ func (s *Server) platformAdminMe(w http.ResponseWriter, r *http.Request) error {
 	identity, err := s.identityFromRequest(r)
 	if err != nil { return err }
 	if !platformAdminEmailAllowed(identity.Email) { return errf(http.StatusForbidden, "platform administrator access is required") }
-	return writeJSON(w, http.StatusOK, map[string]any{"platform_admin": true, "email": identity.Email})
+	return writeJSON(w, http.StatusOK, map[string]any{"platform_admin": true, "user_id": identity.UserID, "email": identity.Email})
 }
 
 func (s *Server) platformAdminOverview(w http.ResponseWriter, r *http.Request) error {
