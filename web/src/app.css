@@ -661,3 +661,156 @@ input:focus, select:focus, textarea:focus {
   .topbar-signout>span{font-size:13px}.workspace-switch{max-width:118px}
 }
 
+
+
+/* Standardized application typography */
+:root {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+body {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.55;
+}
+
+p,
+label,
+input,
+select,
+textarea,
+button,
+td,
+th,
+small,
+.muted,
+.crumb,
+.top-actions,
+.nav-link,
+.metric-top,
+.metric-card > small,
+.panel-heading p,
+.attention-copy small,
+.quick-actions small,
+.branch-item small,
+.rank-copy small,
+.team-member-copy small,
+.workspace-switch,
+.pos-shift,
+.pos-customer,
+.pos-branch,
+.shift-form label,
+.shift-close label,
+.cart-line small,
+.pos-product small,
+.page-footer {
+  font-size: 14px;
+}
+
+label,
+.form-stack label,
+.shift-form label,
+.shift-close label,
+.pos-branch,
+.pos-customer {
+  font-weight: 600;
+}
+
+input,
+select,
+textarea {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+button,
+.btn,
+.text-button {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.nav-link {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.eyebrow,
+.workspace-label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.muted,
+.page-heading p,
+.panel-heading p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.page-heading h1 {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.auth-card h2 {
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.panel-heading h3,
+.shift-panel h3,
+.receipt-head h3 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.metric-card > strong,
+.pos-total strong {
+  font-weight: 800;
+}
+
+.metric-top,
+.metric-card > small,
+.panel-heading p,
+.attention-copy small,
+.quick-actions small,
+.branch-item small,
+.rank-copy small,
+.team-member-copy small,
+.sub-cell,
+.status-pill,
+.count-badge,
+.quantity-warning {
+  font-size: 12px;
+}
+
+th {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+td {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+td.strong {
+  font-weight: 700;
+}
+
+@media (max-width: 620px) {
+  body {
+    font-size: 14px;
+  }
+
+  .page-heading h1 {
+    font-size: 27px;
+  }
+
+  .auth-card h2 {
+    font-size: 27px;
+  }
+}
