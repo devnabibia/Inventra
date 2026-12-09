@@ -16,6 +16,15 @@
   let runtimeError = '';
   let busyUserId = null;
   let search = '';
+  let plans = [];
+  let subscriptions = [];
+  let announcements = [];
+  let tickets = [];
+  let securityEvents = [];
+  let planDrafts = {};
+  let businessBusy = null;
+  let announcementForm = { title: '', body: '', published: true };
+
 
   $: filteredUsers = users.filter(user => {
     const query = search.trim().toLowerCase();
@@ -52,6 +61,8 @@
       businesses = businessRows || [];
       users = userRows || [];
       admin = adminResult;
+      [plans, subscriptions, announcements, tickets, securityEvents] = await Promise.all([request('/platform/plans'), request('/platform/subscriptions'), request('/platform/announcements'), request('/platform/support/tickets'), request('/platform/security/events')]);
+      planDrafts = Object.fromEntries(plans.map(plan => [plan.slug, String(plan.monthly_price_kes)]));
     } catch (err) {
       error = err.message || 'Could not load platform data.';
     }
@@ -64,6 +75,35 @@
     if (runtimeResult.status === 'fulfilled') runtime = runtimeResult.value;
     else { runtime = null; runtimeError = runtimeResult.reason?.message || 'Runtime configuration unavailable.'; }
     loading = false;
+  }
+
+  async function savePlan(plan) {
+    const price = Number(planDrafts[plan.slug]);
+    if (!Number.isSafeInteger(price) || price < 0) { error = 'Enter a valid whole-number KSh price.'; return; }
+    try { await request('/platform/plans/' + plan.slug, { method: 'PATCH', body: JSON.stringify({ monthly_price_kes: price, active: plan.active }) });
+      plans = await request('/platform/plans'); planDrafts = Object.fromEntries(plans.map(item => [item.slug, String(item.monthly_price_kes)]));
+    } catch (err) { error = err.message; }
+  }
+  async function publishAnnouncement(event) {
+    event.preventDefault();
+    try { await request('/platform/announcements', { method: 'POST', body: JSON.stringify(announcementForm) }); announcementForm = { title: '', body: '', published: true }; announcements = await request('/platform/announcements'); }
+    catch (err) { error = err.message; }
+  }
+  async function updateTicket(ticket, status) {
+    try { await request('/platform/support/tickets/' + ticket.id, { method: 'PATCH', body: JSON.stringify({ status }) }); tickets = await request('/platform/support/tickets'); }
+    catch (err) { error = err.message; }
+  }
+
+  async function setBusinessStatus(business, status) {
+    const action = status === 'suspended' ? 'Suspend' : 'Reactivate';
+    if (!window.confirm(action + ' ' + business.name + '?')) return;
+    businessBusy = business.id; error = '';
+    try {
+      await request('/platform/businesses/' + business.id + '/status', { method: 'PATCH', body: JSON.stringify({ status }) });
+      businesses = await request('/platform/businesses');
+      overview = await request('/platform/overview');
+    } catch (err) { error = err.message || 'Could not update business status.'; }
+    finally { businessBusy = null; }
   }
 
   async function toggleUser(user) {
@@ -118,6 +158,8 @@
       <article class="metric-card"><div class="metric-top"><span>Total users</span><span class="metric-icon violet">♙</span></div><strong>{overview?.users ?? 0}</strong><small>Registered accounts</small></article>
       <article class="metric-card"><div class="metric-top"><span>Active users</span><span class="metric-icon green">✓</span></div><strong>{overview?.active_users ?? 0}</strong><small>Accounts allowed to sign in</small></article>
       <article class="metric-card"><div class="metric-top"><span>Business memberships</span><span class="metric-icon orange">⌘</span></div><strong>{overview?.memberships ?? 0}</strong><small>User-to-business access links</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Active businesses</span></div><strong>{overview?.active_businesses ?? 0}</strong><small>Available tenant workspaces</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Suspended businesses</span></div><strong>{overview?.suspended_businesses ?? 0}</strong><small>Restricted workspaces</small></article>
     </section>
 
     <section class="platform-system-grid">
@@ -166,13 +208,43 @@
       </div>
     </section>
 
+    <section class='panel platform-commercial-panel'>
+      <div class='panel-heading'><div><h3>Subscriptions and revenue</h3><p>Paid subscriptions awaiting collection are excluded from recurring revenue.</p></div></div>
+      <div class='metric-grid platform-metrics'>
+        <article class='metric-card'><span>Active subscriptions</span><strong>{subscriptions.filter(item => item.status === 'active').length}</strong></article>
+        <article class='metric-card'><span>Awaiting payment</span><strong>{subscriptions.filter(item => item.status === 'pending_payment').length}</strong></article>
+        <article class='metric-card'><span>Monthly recurring revenue</span><strong>KSh {subscriptions.filter(item => item.status === 'active').reduce((sum, item) => sum + Number(item.amount_kes || 0), 0).toLocaleString('en-KE')}</strong></article>
+      </div>
+      <div class='table-wrap'><table><thead><tr><th>Plan</th><th>Monthly price (KES)</th><th>Status</th><th>Action</th></tr></thead><tbody>
+        {#each plans as plan}<tr><td>{plan.name}</td><td><input type='number' min='0' value={planDrafts[plan.slug]} oninput={event => planDrafts = { ...planDrafts, [plan.slug]: event.currentTarget.value }} disabled={plan.slug === 'free'} /></td><td>{plan.active ? 'Available' : 'Disabled'}</td><td><button class='btn compact' onclick={() => savePlan(plan)} disabled={plan.slug === 'free'}>Save price</button></td></tr>{/each}
+      </tbody></table></div>
+      <div class='table-wrap'><table><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Monthly amount</th><th>Renewal</th></tr></thead><tbody>
+        {#each subscriptions as item}<tr><td>{item.business}</td><td>{item.plan}</td><td>{item.status}</td><td>KSh {Number(item.amount_kes || 0).toLocaleString('en-KE')}</td><td>{dateLabel(item.renews_at)}</td></tr>{/each}
+      </tbody></table></div>
+    </section>
+    <section class='panel platform-announcements-panel'>
+      <div class='panel-heading'><div><h3>Platform announcements</h3><p>Publish notices visible to signed-in Inventra businesses.</p></div></div>
+      <form onsubmit={publishAnnouncement}><input bind:value={announcementForm.title} maxlength='160' placeholder='Announcement title' required /><textarea bind:value={announcementForm.body} maxlength='5000' rows='3' placeholder='Write the announcement…' required></textarea><label><input type='checkbox' bind:checked={announcementForm.published} /> Publish immediately</label><button class='btn' type='submit'>Create announcement</button></form>
+      {#each announcements as item}<article><strong>{item.title}</strong><p>{item.body}</p><small>{item.published ? 'Published' : 'Draft'} · {dateLabel(item.created_at)}</small></article>{/each}
+    </section>
+    <section class='panel platform-support-panel'><div class='panel-heading'><div><h3>Customer support</h3><p>Review and resolve customer issues.</p></div></div>
+      {#if tickets.length}<div class='table-wrap'><table><thead><tr><th>Business</th><th>Requester</th><th>Issue</th><th>Status</th></tr></thead><tbody>{#each tickets as ticket}<tr><td>{ticket.business}</td><td>{ticket.email}</td><td><strong>{ticket.subject}</strong><small class='sub-cell'>{ticket.message}</small></td><td><select value={ticket.status} onchange={event => updateTicket(ticket, event.currentTarget.value)}><option value='open'>Open</option><option value='in_progress'>In progress</option><option value='resolved'>Resolved</option></select></td></tr>{/each}</tbody></table></div>{:else}<div class='empty-state small'>No support tickets yet.</div>{/if}
+    </section>
+    <section class='panel platform-security-panel'>
+      <div class='panel-heading'><div><h3>Failed login monitoring</h3><p>Recent unsuccessful login attempts. Passwords and credentials are never stored in this log.</p></div></div>
+      {#if securityEvents.length}
+        <div class='table-wrap'><table><thead><tr><th>Time</th><th>Email attempted</th><th>Event</th><th>Remote address</th></tr></thead><tbody>
+          {#each securityEvents as event}<tr><td>{new Date(event.created_at).toLocaleString('en-KE')}</td><td>{event.email}</td><td>{event.event_type}</td><td>{event.ip_address}</td></tr>{/each}
+        </tbody></table></div>
+      {:else}<div class='empty-state small'>No failed login attempts recorded.</div>{/if}
+    </section>
     <section class="panel platform-business-panel">
       <div class="panel-heading"><div><h3>All businesses</h3><p>{businesses.length} registered businesses · {overview?.memberships ?? 0} memberships</p></div></div>
       {#if businesses.length}
         <div class="table-wrap"><table>
-          <thead><tr><th>Business</th><th>Business ID</th><th>Members</th><th>Owners</th><th>Created</th></tr></thead>
+          <thead><tr><th>Business</th><th>Business ID</th><th>Members</th><th>Owners</th><th>Created</th><th>Status</th><th>Access</th></tr></thead>
           <tbody>{#each businesses as business}
-            <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td></tr>
+            <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td><td>{business.status || 'active'}</td><td><button class="btn compact" disabled={businessBusy === business.id} onclick={() => setBusinessStatus(business, business.status === 'suspended' ? 'active' : 'suspended')}>{business.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td></tr>
           {/each}</tbody>
         </table></div>
       {:else}

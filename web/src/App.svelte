@@ -124,6 +124,16 @@
   $: syncableOfflineSales = pendingOfflineSales.filter(item => Number(item.ownerUserId) === Number(user?.user_id));
   let syncingOffline = false;
   let mpesaPhone = '';
+  let billingPlans = [];
+  let billingCurrent = null;
+  let billingPayments = [];
+  let billingPhone = '';
+  let billingPlan = 'starter';
+  let billingBusy = false;
+  let platformAnnouncements = [];
+  let supportTickets = [];
+  let supportForm = { subject: '', message: '' };
+  let supportBusy = false;
   let paymentIntentId = '';
   let providerPaymentStatus = '';
   let cardIntentId = '';
@@ -157,6 +167,7 @@
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'team', label: 'Team', icon: '♙' },
+    { id: 'billing', label: 'Plans & Billing', icon: 'KSh' },
     { id: 'platform', label: 'Super Admin', icon: '⚙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
@@ -197,6 +208,31 @@
       if (!navigator.onLine) throw new Error('You are offline. Check your internet connection and retry.');
       throw err;
     } finally { window.clearTimeout(timeout); }
+  }
+
+  async function loadBilling() {
+    try {
+      const [plans, current, payments, announcements, tickets] = await Promise.all([api('/billing/plans'), api('/billing/subscription'), api('/billing/subscription/payments'), api('/announcements'), api('/support/tickets')]);
+      billingPlans = plans || []; billingCurrent = current; billingPayments = payments || []; platformAnnouncements = announcements || []; supportTickets = tickets || [];
+      if (!billingPlans.some(plan => plan.slug === billingPlan && plan.monthly_price_kes > 0)) billingPlan = billingPlans.find(plan => plan.monthly_price_kes > 0)?.slug || 'starter';
+    } catch (err) { error = err.message || 'Could not load subscription details.'; }
+  }
+  async function submitSupportTicket(event) {
+    event.preventDefault(); supportBusy = true; error = ''; notice = '';
+    try { await api('/support/tickets', { method: 'POST', body: JSON.stringify(supportForm) }); supportForm = { subject: '', message: '' }; supportTickets = await api('/support/tickets'); notice = 'Your support request has been submitted.'; }
+    catch (err) { error = err.message || 'Could not submit support request.'; }
+    finally { supportBusy = false; }
+  }
+
+  async function startSubscriptionPayment(event) {
+    event.preventDefault();
+    if (!billingPhone.trim()) { error = 'Enter the M-Pesa phone number to receive the payment prompt.'; return; }
+    billingBusy = true; error = ''; notice = '';
+    try {
+      const result = await api('/billing/subscription/mpesa', { method: 'POST', body: JSON.stringify({ plan: billingPlan, phone: billingPhone }) });
+      notice = result.message || 'M-Pesa prompt sent. Complete payment on your phone.'; await loadBilling();
+    } catch (err) { error = err.message || 'Could not start subscription payment.'; }
+    finally { billingBusy = false; }
   }
 
   async function loadPaymentConfig() {
@@ -1307,7 +1343,7 @@
       <div class="workspace-label">BUSINESS DASHBOARD</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
-          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); if (item.id === 'billing') loadBilling(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
         {/each}
         <button class="nav-link signout-nav-link" type="button" onclick={logout} disabled={busy} title="Sign out">
           <span class="nav-icon" aria-hidden="true">↪</span><span class="nav-label">Sign out</span>
@@ -1335,6 +1371,39 @@
         {#if notice}<div class="alert success">{notice}<button onclick={() => notice = ''}>×</button></div>{/if}
         {#if view === 'platform' && isPlatformAdmin}
           <PlatformAdmin apiBase={API_BASE} {token} />
+        {:else if view === 'billing'}
+          <div class="page-heading"><div><span class="eyebrow">INVENTRA SUBSCRIPTION</span><h1>Plans & billing</h1><p>Choose a plan for this business and manage M-Pesa subscription payments.</p></div><button class="btn secondary" onclick={loadBilling}>↻ Refresh</button></div>
+          {#if billingCurrent}
+            <section class="panel"><div class="panel-heading"><div><h3>Current subscription</h3><p>Your selected plan and payment status.</p></div></div>
+              <div class="metric-grid"><article class="metric-card"><span>Plan</span><strong>{billingCurrent.plan || 'Free'}</strong></article><article class="metric-card"><span>Status</span><strong>{billingCurrent.status}</strong></article><article class="metric-card"><span>Monthly amount</span><strong>{money(billingCurrent.amount_kes || 0)}</strong></article></div>
+              {#if billingCurrent.renews_at}<p class="muted">Next renewal: {dateLabel(billingCurrent.renews_at)}</p>{/if}
+            </section>
+          {/if}
+          <section class="panel"><div class="panel-heading"><div><h3>Available plans</h3><p>Starter and Business currently cost KSh 500 per month. Enterprise is quoted separately.</p></div></div>
+            <div class="metric-grid">{#each billingPlans as plan}<article class="metric-card"><span>{plan.name}</span><strong>{plan.slug === 'enterprise' ? 'Custom' : money(plan.monthly_price_kes)}</strong><small>per month · {plan.features}</small>
+              {#if plan.monthly_price_kes > 0 && plan.slug !== 'enterprise'}<button class="btn secondary" type="button" onclick={() => billingPlan = plan.slug}>{billingPlan === plan.slug ? 'Selected' : 'Choose plan'}</button>{:else if plan.slug === 'free'}<small>Free plan</small>{:else}<small>Contact support for a quote.</small>{/if}
+            </article>{/each}</div>
+            <form class="form-stack" onsubmit={startSubscriptionPayment}>
+              <label>Selected paid plan<select bind:value={billingPlan}>{#each billingPlans.filter(plan => plan.monthly_price_kes > 0 && plan.slug !== 'enterprise') as plan}<option value={plan.slug}>{plan.name} · {money(plan.monthly_price_kes)}/month</option>{/each}</select></label>
+              <label>M-Pesa phone number<input bind:value={billingPhone} inputmode="tel" autocomplete="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" required /></label>
+              <button class="btn primary" type="submit" disabled={billingBusy}>{billingBusy ? 'Sending STK prompt…' : 'Pay subscription with M-Pesa'}</button>
+              <small class="muted">Your paid plan activates only after Safaricom confirms the exact amount, phone number and receipt through the secured callback.</small>
+            </form>
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Subscription payment history</h3><p>Latest M-Pesa subscription attempts for this business.</p></div></div>
+            {#if billingPayments.length}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Receipt</th></tr></thead><tbody>{#each billingPayments as payment}<tr><td>{dateLabel(payment.created_at)}</td><td>{payment.plan}</td><td>{money(payment.amount_kes)}</td><td>{payment.status}</td><td>{payment.receipt || '—'}</td></tr>{/each}</tbody></table></div>{:else}<p class="muted">No subscription payments yet.</p>{/if}
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Platform announcements</h3><p>Updates from the Inventra team.</p></div></div>
+            {#if platformAnnouncements.length}{#each platformAnnouncements as item}<article class="platform-announcement-item"><strong>{item.title}</strong><p>{item.body}</p><small>{dateLabel(item.created_at)}</small></article>{/each}{:else}<p class="muted">No current announcements.</p>{/if}
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Contact support</h3><p>Submit an issue to the Inventra support team and track its status.</p></div></div>
+            <form class="form-stack" onsubmit={submitSupportTicket}>
+              <label>Subject<input bind:value={supportForm.subject} maxlength="160" required placeholder="What do you need help with?" /></label>
+              <label>Details<textarea bind:value={supportForm.message} maxlength="5000" rows="4" required placeholder="Describe the issue…"></textarea></label>
+              <button class="btn primary" type="submit" disabled={supportBusy}>{supportBusy ? 'Submitting…' : 'Submit support request'}</button>
+            </form>
+            {#if supportTickets.length}<div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Subject</th><th>Status</th></tr></thead><tbody>{#each supportTickets as ticket}<tr><td>{dateLabel(ticket.created_at)}</td><td>{ticket.subject}</td><td>{ticket.status}</td></tr>{/each}</tbody></table></div>{/if}
+          </section>
         {:else if view === 'overview'}
           <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>A clear view of today's activity and your business performance.</p></div><button class="btn secondary" onclick={refreshData} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh overview'}</button></div>
           <section class="metric-grid overview-metrics">
