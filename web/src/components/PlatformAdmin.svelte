@@ -144,6 +144,8 @@
       <article class="metric-card"><div class="metric-top"><span>Total users</span><span class="metric-icon violet">♙</span></div><strong>{overview?.users ?? 0}</strong><small>Registered accounts</small></article>
       <article class="metric-card"><div class="metric-top"><span>Active users</span><span class="metric-icon green">✓</span></div><strong>{overview?.active_users ?? 0}</strong><small>Accounts allowed to sign in</small></article>
       <article class="metric-card"><div class="metric-top"><span>Business memberships</span><span class="metric-icon orange">⌘</span></div><strong>{overview?.memberships ?? 0}</strong><small>User-to-business access links</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Active businesses</span></div><strong>{overview?.active_businesses ?? 0}</strong><small>Available tenant workspaces</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Suspended businesses</span></div><strong>{overview?.suspended_businesses ?? 0}</strong><small>Restricted workspaces</small></article>
     </section>
 
     <section class="platform-system-grid">
@@ -218,9 +220,9 @@
       <div class="panel-heading"><div><h3>All businesses</h3><p>{businesses.length} registered businesses · {overview?.memberships ?? 0} memberships</p></div></div>
       {#if businesses.length}
         <div class="table-wrap"><table>
-          <thead><tr><th>Business</th><th>Business ID</th><th>Members</th><th>Owners</th><th>Created</th></tr></thead>
+          <thead><tr><th>Business</th><th>Business ID</th><th>Members</th><th>Owners</th><th>Created</th><th>Status</th><th>Access</th></tr></thead>
           <tbody>{#each businesses as business}
-            <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td></tr>
+            <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td><td>{business.status || 'active'}</td><td><button class="btn compact" onclick={() => setBusinessStatus(business, business.status === 'suspended' ? 'active' : 'suspended')}>{business.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td></tr>
           {/each}</tbody>
         </table></div>
       {:else}
