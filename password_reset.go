@@ -2,9 +2,9 @@ package main
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/mail"
@@ -64,7 +64,7 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 	if err != nil { return err }
 	var userID int64
 	userErr := s.db.QueryRow(`SELECT id FROM users WHERE email=? AND is_active=1`, email).Scan(&userID)
-	if userErr != nil && userErr.Error() != "sql: no rows in result set" { return userErr }
+	if userErr != nil && userErr != sql.ErrNoRows { return userErr }
 
 	var allowed bool
 	err = withTx(s.db, func(tx dbtx) error {
@@ -147,4 +147,3 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w,http.StatusOK,map[string]string{"message":"Password updated. Sign in again with your new password."})
 }
 
-var _ = log.Printf
