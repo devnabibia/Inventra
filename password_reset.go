@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"log"
 	"net/http"
 	"net/mail"
 	"net/smtp"
@@ -67,8 +68,10 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 	if userErr != nil && userErr != sql.ErrNoRows { return userErr }
 
 	var allowed bool
+	resetToken := ""
 	err = withTx(s.db, func(tx dbtx) error {
 		var emailCount, ipCount int
+		if _, err := tx.Exec(`DELETE FROM password_reset_requests WHERE requested_at<?`, ts(now.Add(-24*time.Hour))); err != nil { return err }
 		cutoff := ts(now.Add(-15 * time.Minute))
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM password_reset_requests WHERE email_hash=? AND requested_at>?`, emailHash, cutoff).Scan(&emailCount); err != nil { return err }
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM password_reset_requests WHERE ip_hash=? AND requested_at>?`, ipHash, cutoff).Scan(&ipCount); err != nil { return err }
@@ -77,17 +80,19 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 		if _, err := tx.Exec(`INSERT INTO password_reset_requests(request_key,email_hash,ip_hash,requested_at) VALUES(?,?,?,?)`, requestKey,emailHash,ipHash,ts(now)); err != nil { return err }
 		if userErr == nil {
 			if _, err := tx.Exec(`DELETE FROM password_reset_tokens WHERE user_id=?`, userID); err != nil { return err }
-			rawToken, err := randomHex(32)
+			resetToken, err = randomHex(32)
 			if err != nil { return err }
 			expires := ts(now.Add(passwordResetLifetime))
-			if _, err := tx.Exec(`INSERT INTO password_reset_tokens(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)`, tokenHash(rawToken),userID,expires,ts(now)); err != nil { return err }
-			// Keep the raw token out of storage; deliver it only through the configured mail transport.
-			if err := sendPasswordResetEmail(email, rawToken); err != nil { return err }
+			if _, err := tx.Exec(`INSERT INTO password_reset_tokens(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)`, tokenHash(resetToken),userID,expires,ts(now)); err != nil { return err }
 		}
 		return nil
 	})
 	if err != nil { return err }
 	_ = allowed // Deliberately return the same response for unknown accounts and throttled requests.
+	if resetToken != "" {
+		// Do not expose mail delivery or account existence through the HTTP response.
+		if err := sendPasswordResetEmail(email, resetToken); err != nil { log.Printf("password reset email delivery failed: %v", err) }
+	}
 	return writeJSON(w, http.StatusAccepted, map[string]string{"message":"If an account exists for that email, a password reset link will be sent shortly."})
 }
 
