@@ -170,6 +170,8 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/register", wrap(s.register))
 	mux.HandleFunc("POST /auth/login", wrap(s.login))
+	mux.HandleFunc("POST /auth/password-reset/request", wrap(s.requestPasswordReset))
+	mux.HandleFunc("POST /auth/password-reset/confirm", wrap(s.resetPassword))
 	mux.HandleFunc("GET /auth/me", wrap(s.me))
 	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
 	mux.HandleFunc("GET /auth/sessions", wrap(s.listSessions))
