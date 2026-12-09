@@ -16,6 +16,12 @@
   let runtimeError = '';
   let busyUserId = null;
   let search = '';
+  let plans = [];
+  let subscriptions = [];
+  let announcements = [];
+  let tickets = [];
+  let planDrafts = {};
+
 
   $: filteredUsers = users.filter(user => {
     const query = search.trim().toLowerCase();
@@ -52,6 +58,8 @@
       businesses = businessRows || [];
       users = userRows || [];
       admin = adminResult;
+      [plans, subscriptions, announcements, tickets] = await Promise.all([request('/platform/plans'), request('/platform/subscriptions'), request('/platform/announcements'), request('/platform/support/tickets')]);
+      planDrafts = Object.fromEntries(plans.map(plan => [plan.slug, String(plan.monthly_price_kes)]));
     } catch (err) {
       error = err.message || 'Could not load platform data.';
     }
