@@ -80,7 +80,7 @@ func TestPlatformAdminRuntimeExposesReadinessWithoutSecrets(t *testing.T) {
 	resp := authRequest(t, handler, "GET", "/platform/runtime", nil, auth.Token)
 	if resp.Code != http.StatusOK { t.Fatalf("runtime status: %d %s", resp.Code, resp.Body.String()) }
 	body := resp.Body.String()
-	for _, expected := range []string{\`"app_environment":"staging"\`, \`"database_mode":"PostgreSQL"\`, \`"resend_configured":true\`, \`"password_reset_configured":true\`, \`"platform_admin_allowlist_configured":true\`, \`"api_key_configured":true\`} {
+	for _, expected := range []string{`"app_environment":"staging"`, `"database_mode":"PostgreSQL"`, `"resend_configured":true`, `"password_reset_configured":true`, `"platform_admin_allowlist_configured":true`, `"api_key_configured":true`} {
 		if !strings.Contains(body, expected) { t.Fatalf("runtime response missing %s: %s", expected, body) }
 	}
 	for _, secret := range []string{"private-user", "private-password", "re_test_do_not_expose", "private-api-key"} {
