@@ -210,3 +210,28 @@ func (s *Server) platformSetBusinessStatus(w http.ResponseWriter,r *http.Request
 	if err!=nil{return err}
 	return writeJSON(w,http.StatusOK,map[string]any{"tenant_id":id,"status":in.Status})
 }
+
+func (s *Server) recordFailedLogin(email, remoteAddr string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" { email = "(blank)" }
+	if len(email) > 254 { email = email[:254] }
+	if remoteAddr == "" { remoteAddr = "unknown" }
+	if len(remoteAddr) > 100 { remoteAddr = remoteAddr[:100] }
+	_, err := s.db.Exec(`INSERT INTO platform_security_events(email,event_type,ip_address,created_at) VALUES(?,'failed_login',?,?)`, email, remoteAddr, ts(time.Now().UTC()))
+	return err
+}
+
+func (s *Server) platformSecurityEvents(w http.ResponseWriter, r *http.Request) error {
+	rows, err := s.db.Query(`SELECT id,email,event_type,ip_address,created_at FROM platform_security_events ORDER BY id DESC LIMIT 100`)
+	if err != nil { return err }
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id int64
+		var email, eventType, ip, created string
+		if err := rows.Scan(&id,&email,&eventType,&ip,&created); err != nil { return err }
+		out = append(out,map[string]any{"id":id,"email":email,"event_type":eventType,"ip_address":ip,"created_at":created})
+	}
+	if err := rows.Err(); err != nil { return err }
+	return writeJSON(w,http.StatusOK,out)
+}
