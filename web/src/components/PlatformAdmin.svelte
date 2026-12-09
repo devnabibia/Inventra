@@ -20,6 +20,7 @@
   let subscriptions = [];
   let announcements = [];
   let tickets = [];
+  let securityEvents = [];
   let planDrafts = {};
   let announcementForm = { title: '', body: '', published: true };
 
@@ -59,7 +60,7 @@
       businesses = businessRows || [];
       users = userRows || [];
       admin = adminResult;
-      [plans, subscriptions, announcements, tickets] = await Promise.all([request('/platform/plans'), request('/platform/subscriptions'), request('/platform/announcements'), request('/platform/support/tickets')]);
+      [plans, subscriptions, announcements, tickets, securityEvents] = await Promise.all([request('/platform/plans'), request('/platform/subscriptions'), request('/platform/announcements'), request('/platform/support/tickets'), request('/platform/security/events')]);
       planDrafts = Object.fromEntries(plans.map(plan => [plan.slug, String(plan.monthly_price_kes)]));
     } catch (err) {
       error = err.message || 'Could not load platform data.';
@@ -215,6 +216,14 @@
     </section>
     <section class='panel platform-support-panel'><div class='panel-heading'><div><h3>Customer support</h3><p>Review and resolve customer issues.</p></div></div>
       {#if tickets.length}<div class='table-wrap'><table><thead><tr><th>Business</th><th>Requester</th><th>Issue</th><th>Status</th></tr></thead><tbody>{#each tickets as ticket}<tr><td>{ticket.business}</td><td>{ticket.email}</td><td><strong>{ticket.subject}</strong><small class='sub-cell'>{ticket.message}</small></td><td><select value={ticket.status} onchange={event => updateTicket(ticket, event.currentTarget.value)}><option value='open'>Open</option><option value='in_progress'>In progress</option><option value='resolved'>Resolved</option></select></td></tr>{/each}</tbody></table></div>{:else}<div class='empty-state small'>No support tickets yet.</div>{/if}
+    </section>
+    <section class='panel platform-security-panel'>
+      <div class='panel-heading'><div><h3>Failed login monitoring</h3><p>Recent unsuccessful login attempts. Passwords and credentials are never stored in this log.</p></div></div>
+      {#if securityEvents.length}
+        <div class='table-wrap'><table><thead><tr><th>Time</th><th>Email attempted</th><th>Event</th><th>Remote address</th></tr></thead><tbody>
+          {#each securityEvents as event}<tr><td>{new Date(event.created_at).toLocaleString('en-KE')}</td><td>{event.email}</td><td>{event.event_type}</td><td>{event.ip_address}</td></tr>{/each}
+        </tbody></table></div>
+      {:else}<div class='empty-state small'>No failed login attempts recorded.</div>{/if}
     </section>
     <section class="panel platform-business-panel">
       <div class="panel-heading"><div><h3>All businesses</h3><p>{businesses.length} registered businesses · {overview?.memberships ?? 0} memberships</p></div></div>
