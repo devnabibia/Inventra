@@ -67,7 +67,6 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 	userErr := s.db.QueryRow(`SELECT id FROM users WHERE email=? AND is_active=1`, email).Scan(&userID)
 	if userErr != nil && userErr != sql.ErrNoRows { return userErr }
 
-	var allowed bool
 	resetToken := ""
 	err = withTx(s.db, func(tx dbtx) error {
 		var emailCount, ipCount int
@@ -76,7 +75,6 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM password_reset_requests WHERE email_hash=? AND requested_at>?`, emailHash, cutoff).Scan(&emailCount); err != nil { return err }
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM password_reset_requests WHERE ip_hash=? AND requested_at>?`, ipHash, cutoff).Scan(&ipCount); err != nil { return err }
 		if emailCount >= 3 || ipCount >= 10 { return nil }
-		allowed = true
 		if _, err := tx.Exec(`INSERT INTO password_reset_requests(request_key,email_hash,ip_hash,requested_at) VALUES(?,?,?,?)`, requestKey,emailHash,ipHash,ts(now)); err != nil { return err }
 		if userErr == nil {
 			if _, err := tx.Exec(`DELETE FROM password_reset_tokens WHERE user_id=?`, userID); err != nil { return err }
@@ -88,10 +86,11 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 		return nil
 	})
 	if err != nil { return err }
-	_ = allowed // Deliberately return the same response for unknown accounts and throttled requests.
 	if resetToken != "" {
 		// Do not expose mail delivery or account existence through the HTTP response.
-		if err := sendPasswordResetEmail(email, resetToken); err != nil { log.Printf("password reset email delivery failed: %v", err) }
+		go func(to, value string) {
+			if err := sendPasswordResetEmail(to, value); err != nil { log.Printf("password reset email delivery failed: %v", err) }
+		}(email, resetToken)
 	}
 	return writeJSON(w, http.StatusAccepted, map[string]string{"message":"If an account exists for that email, a password reset link will be sent shortly."})
 }
