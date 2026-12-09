@@ -187,7 +187,7 @@ func (s *Server) mpesaCallback(w http.ResponseWriter,r *http.Request) error {
 			n, _ := res.RowsAffected()
 			if n == 1 {
 				now := time.Now().UTC()
-				_, err = s.db.Exec(`UPDATE platform_subscriptions SET plan_slug=?,status='active',amount_kes=?,starts_at=?,renews_at=?,updated_at=? WHERE tenant_id=(SELECT tenant_id FROM platform_subscription_payments WHERE id=?)`, plan, subAmount, ts(now), ts(now.AddDate(0,1,0)), ts(now), subID)
+				_, err = s.db.Exec(`INSERT INTO platform_subscriptions(tenant_id,plan_slug,status,amount_kes,starts_at,renews_at,created_at,updated_at) SELECT tenant_id,?,'active',?,?,?,?,? FROM platform_subscription_payments WHERE id=? ON CONFLICT(tenant_id) DO UPDATE SET plan_slug=excluded.plan_slug,status='active',amount_kes=excluded.amount_kes,starts_at=excluded.starts_at,renews_at=excluded.renews_at,updated_at=excluded.updated_at`, plan, subAmount, ts(now), ts(now.AddDate(0,1,0)), ts(now), ts(now), subID)
 				if err != nil { return err }
 			}
 		} else {
