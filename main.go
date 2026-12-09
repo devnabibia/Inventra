@@ -192,6 +192,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /platform/plans", s.requirePlatformAdmin(wrap(s.platformPlans)))
 	mux.HandleFunc("PATCH /platform/plans/{slug}", s.requirePlatformAdmin(wrap(s.updatePlatformPlan)))
 	mux.HandleFunc("GET /platform/subscriptions", s.requirePlatformAdmin(wrap(s.platformSubscriptions)))
+	mux.HandleFunc("GET /platform/security/events", s.requirePlatformAdmin(wrap(s.platformSecurityEvents)))
 	mux.HandleFunc("PATCH /platform/businesses/{tenantID}/status", s.requirePlatformAdmin(wrap(s.platformSetBusinessStatus)))
 	mux.HandleFunc("GET /platform/announcements", s.requirePlatformAdmin(wrap(s.platformAnnouncements)))
 	mux.HandleFunc("POST /platform/announcements", s.requirePlatformAdmin(wrap(s.createAnnouncement)))
