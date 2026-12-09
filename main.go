@@ -145,6 +145,10 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensurePasswordResetSchema(&database{DB: db, dialect: "sqlite"}); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
