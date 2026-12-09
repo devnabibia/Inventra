@@ -116,3 +116,25 @@ func (s *Server) platformAdminSetUserStatus(w http.ResponseWriter, r *http.Reque
 	if !*in.Active { message = "User account deactivated and sessions revoked." }
 	return writeJSON(w, http.StatusOK, map[string]any{"user_id":userID,"is_active":*in.Active,"message":message})
 }
+
+
+// platformAdminRuntime reports safe configuration state only. Secret values,
+// database URLs and API keys are never returned to the browser.
+func (s *Server) platformAdminRuntime(w http.ResponseWriter, r *http.Request) error {
+	appEnv := strings.TrimSpace(os.Getenv("APP_ENV"))
+	if appEnv == "" { appEnv = "not set" }
+	databaseMode := "SQLite"
+	if strings.TrimSpace(os.Getenv("DATABASE_URL")) != "" { databaseMode = "PostgreSQL" }
+	resendConfigured := strings.TrimSpace(os.Getenv("RESEND_API_KEY")) != "" && strings.TrimSpace(os.Getenv("RESEND_FROM")) != ""
+	resetConfigured := resendConfigured && strings.TrimSpace(os.Getenv("RESET_PASSWORD_URL")) != ""
+	adminAllowlistConfigured := len(splitCSV(os.Getenv("PLATFORM_ADMIN_EMAILS"))) > 0
+	return writeJSON(w, http.StatusOK, map[string]any{
+		"app_environment": appEnv,
+		"database_mode": databaseMode,
+		"database_url_configured": databaseMode == "PostgreSQL",
+		"resend_configured": resendConfigured,
+		"password_reset_configured": resetConfigured,
+		"platform_admin_allowlist_configured": adminAllowlistConfigured,
+		"api_key_configured": strings.TrimSpace(os.Getenv("API_KEY")) != "",
+	})
+}
