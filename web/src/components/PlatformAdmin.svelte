@@ -192,6 +192,28 @@
       </div>
     </section>
 
+    <section class='panel platform-commercial-panel'>
+      <div class='panel-heading'><div><h3>Subscriptions and revenue</h3><p>Paid subscriptions awaiting collection are excluded from recurring revenue.</p></div></div>
+      <div class='metric-grid platform-metrics'>
+        <article class='metric-card'><span>Active subscriptions</span><strong>{subscriptions.filter(item => item.status === 'active').length}</strong></article>
+        <article class='metric-card'><span>Awaiting payment</span><strong>{subscriptions.filter(item => item.status === 'pending_payment').length}</strong></article>
+        <article class='metric-card'><span>Monthly recurring revenue</span><strong>KSh {subscriptions.filter(item => item.status === 'active').reduce((sum, item) => sum + Number(item.amount_kes || 0), 0).toLocaleString('en-KE')}</strong></article>
+      </div>
+      <div class='table-wrap'><table><thead><tr><th>Plan</th><th>Monthly price (KES)</th><th>Status</th><th>Action</th></tr></thead><tbody>
+        {#each plans as plan}<tr><td>{plan.name}</td><td><input type='number' min='0' value={planDrafts[plan.slug]} oninput={event => planDrafts = { ...planDrafts, [plan.slug]: event.currentTarget.value }} disabled={plan.slug === 'free'} /></td><td>{plan.active ? 'Available' : 'Disabled'}</td><td><button class='btn compact' onclick={() => savePlan(plan)} disabled={plan.slug === 'free'}>Save price</button></td></tr>{/each}
+      </tbody></table></div>
+      <div class='table-wrap'><table><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Monthly amount</th><th>Renewal</th></tr></thead><tbody>
+        {#each subscriptions as item}<tr><td>{item.business}</td><td>{item.plan}</td><td>{item.status}</td><td>KSh {Number(item.amount_kes || 0).toLocaleString('en-KE')}</td><td>{dateLabel(item.renews_at)}</td></tr>{/each}
+      </tbody></table></div>
+    </section>
+    <section class='panel platform-announcements-panel'>
+      <div class='panel-heading'><div><h3>Platform announcements</h3><p>Publish notices visible to signed-in Inventra businesses.</p></div></div>
+      <form onsubmit={publishAnnouncement}><input bind:value={announcementForm.title} maxlength='160' placeholder='Announcement title' required /><textarea bind:value={announcementForm.body} maxlength='5000' rows='3' placeholder='Write the announcement…' required></textarea><label><input type='checkbox' bind:checked={announcementForm.published} /> Publish immediately</label><button class='btn' type='submit'>Create announcement</button></form>
+      {#each announcements as item}<article><strong>{item.title}</strong><p>{item.body}</p><small>{item.published ? 'Published' : 'Draft'} · {dateLabel(item.created_at)}</small></article>{/each}
+    </section>
+    <section class='panel platform-support-panel'><div class='panel-heading'><div><h3>Customer support</h3><p>Review and resolve customer issues.</p></div></div>
+      {#if tickets.length}<div class='table-wrap'><table><thead><tr><th>Business</th><th>Requester</th><th>Issue</th><th>Status</th></tr></thead><tbody>{#each tickets as ticket}<tr><td>{ticket.business}</td><td>{ticket.email}</td><td><strong>{ticket.subject}</strong><small class='sub-cell'>{ticket.message}</small></td><td><select value={ticket.status} onchange={event => updateTicket(ticket, event.currentTarget.value)}><option value='open'>Open</option><option value='in_progress'>In progress</option><option value='resolved'>Resolved</option></select></td></tr>{/each}</tbody></table></div>{:else}<div class='empty-state small'>No support tickets yet.</div>{/if}
+    </section>
     <section class="panel platform-business-panel">
       <div class="panel-heading"><div><h3>All businesses</h3><p>{businesses.length} registered businesses · {overview?.memberships ?? 0} memberships</p></div></div>
       {#if businesses.length}
