@@ -814,3 +814,29 @@ td.strong {
     font-size: 27px;
   }
 }
+
+
+/* Developer console: system status and provider controls */
+.platform-admin-identity{margin-top:8px!important;color:#66758a!important;font-size:13px!important}
+.platform-admin-identity strong{color:#24344b;font-weight:800}
+.platform-system-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.platform-health-panel,.platform-runtime-panel,.platform-links-panel{min-width:0}
+.platform-health-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:18px}
+.platform-health-stats>div,.platform-config-list>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid #edf0f5;border-radius:9px;background:#fbfcfe}
+.platform-health-stats span,.platform-config-list>div>span:first-child{color:#77859a;font-size:13px;font-weight:600}
+.platform-health-stats strong{color:#1c2a3d;font-size:15px;font-weight:800;text-transform:capitalize}
+.platform-checked-at{display:block;margin-top:14px;color:#929eae;font-size:12px}
+.platform-config-list{display:grid;gap:8px;margin-top:16px}
+.platform-config-list>div>strong{font-size:13px;color:#29384e}
+.platform-inline-error{color:#a96b18;font-size:13px;margin-top:16px}
+.platform-links-panel{margin-top:0}
+.platform-provider-links{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.platform-provider-links a{display:grid;gap:7px;padding:14px;border:1px solid #e9edf3;border-radius:10px;background:#fbfcff;transition:border-color .15s,transform .15s}
+.platform-provider-links a:hover{border-color:#b8c7ff;transform:translateY(-1px)}
+.platform-provider-links strong{color:#263750;font-size:14px;font-weight:800}
+.platform-provider-links span{color:#7f8ca0;font-size:12px;line-height:1.5}
+.platform-admin .status-pill.success{background:#eaf8ef;color:#16744e}
+.platform-admin .status-pill.warning{background:#fff5e6;color:#a96b18}
+@media(max-width:1050px){.platform-provider-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.platform-system-grid{grid-template-columns:1fr}}
+@media(max-width:520px){.platform-health-stats{grid-template-columns:1fr}.platform-provider-links{grid-template-columns:1fr}}
