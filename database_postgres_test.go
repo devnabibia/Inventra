@@ -20,6 +20,7 @@ func TestPostgresAPI(t *testing.T) {
 	if err := raw.Ping(); err != nil { raw.Close(); t.Fatal(err) }
 	defer raw.Close()
 	db := &database{DB: raw, dialect: "postgres"}
+	if err := ensureCommercialSchema(db); err != nil { t.Fatalf("initialize commercial schema: %v", err) }
 	server := httptest.NewServer(newServerWithDB(db, "").routes())
 	defer server.Close()
 	client := &http.Client{Timeout: 20 * time.Second}
