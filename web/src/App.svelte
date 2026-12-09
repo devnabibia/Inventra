@@ -364,7 +364,7 @@
     try {
       const result = await api('/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify({ token: resetForm.token, password: resetForm.password }) });
       authMode = 'login'; authForm.password = ''; resetForm = { token: '', password: '', confirmPassword: '' };
-      const cleanURL = new URL(window.location.href); cleanURL.searchParams.delete('reset_token'); window.history.replaceState({}, '', cleanURL.toString());
+      const cleanURL = new URL(window.location.href); cleanURL.hash = ''; window.history.replaceState({}, '', cleanURL.toString());
       notice = result.message || 'Password updated. Sign in again with your new password.';
     } catch (err) { error = err.message; } finally { busy = false; }
   }
@@ -1221,8 +1221,12 @@
   }
 
   onMount(() => {
-    const resetToken = new URLSearchParams(window.location.search).get('reset_token');
-    if (resetToken) { resetForm.token = resetToken; authMode = 'reset-confirm'; }
+    const resetToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('reset_token');
+    if (resetToken) {
+      token = ''; user = null;
+      localStorage.removeItem('touchin_token'); localStorage.removeItem('touchin_user');
+      resetForm.token = resetToken; authMode = 'reset-confirm';
+    }
     const onlineHandler = () => syncOfflineSales();
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
