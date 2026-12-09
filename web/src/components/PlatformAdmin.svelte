@@ -100,18 +100,18 @@
 <section class="platform-admin">
   <div class="page-heading">
     <div>
-      <span class="eyebrow">INVENTRA · DEVELOPER CONSOLE</span>
-      <h1>Platform control center</h1>
+      <span class="eyebrow">INVENTRA · SUPER ADMIN</span>
+      <h1>Super Admin</h1>
       <p>Platform-wide business access, user administration and system health.</p>
       {#if admin?.email}<p class="platform-admin-identity">Signed in as <strong>{admin.email}</strong></p>{/if}
     </div>
-    <button class="btn secondary" onclick={load} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh console'}</button>
+    <button class="btn secondary" onclick={load} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh Super Admin'}</button>
   </div>
 
   {#if error}<div class="alert error">{error}</div>{/if}
 
   {#if loading && !overview}
-    <section class="panel platform-loading">Loading developer console…</section>
+    <section class="panel platform-loading">Loading Super Admin…</section>
   {:else}
     <section class="metric-grid platform-metrics">
       <article class="metric-card"><div class="metric-top"><span>Registered businesses</span><span class="metric-icon blue">⌂</span></div><strong>{overview?.businesses ?? 0}</strong><small>All registered businesses</small></article>

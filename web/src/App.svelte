@@ -157,7 +157,7 @@
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'team', label: 'Team', icon: '♙' },
-    { id: 'platform', label: 'Developer Console', icon: '⚙' },
+    { id: 'platform', label: 'Super Admin', icon: '⚙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
     { id: 'sessions', label: 'Sessions', icon: '⌁' },
