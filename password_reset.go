@@ -137,8 +137,11 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 	now := ts(time.Now().UTC())
 	err = withTx(s.db, func(tx dbtx) error {
 		var userID int64
-		if err := tx.QueryRow(`SELECT user_id FROM password_reset_tokens WHERE token_hash=? AND expires_at>?`,tokenHash(in.Token),now).Scan(&userID); err != nil {
-			return errf(http.StatusBadRequest,"reset link is invalid or expired")
+		// Deleting with RETURNING makes token consumption atomic: concurrent submissions
+		// cannot both pass validation and change the account password.
+		if err := tx.QueryRow(`DELETE FROM password_reset_tokens WHERE token_hash=? AND expires_at>? RETURNING user_id`,tokenHash(in.Token),now).Scan(&userID); err != nil {
+			if err == sql.ErrNoRows { return errf(http.StatusBadRequest,"reset link is invalid or expired") }
+			return err
 		}
 		result, err := tx.Exec(`UPDATE users SET password_hash=? WHERE id=? AND is_active=1`,passwordHash,userID)
 		if err != nil { return err }
