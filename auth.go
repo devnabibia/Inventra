@@ -153,7 +153,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var passwordHash, fullName string
 	var active int
 	err := s.db.QueryRow(`SELECT id,password_hash,full_name,is_active FROM users WHERE email=?`,in.Email).Scan(&userID,&passwordHash,&fullName,&active)
-	if err != nil || active != 1 || !verifyPassword(passwordHash,in.Password) { return errf(http.StatusUnauthorized,"invalid email or password") }
+	if err != nil || active != 1 || !verifyPassword(passwordHash,in.Password) { _ = s.recordFailedLogin(in.Email, r.RemoteAddr); return errf(http.StatusUnauthorized,"invalid email or password") }
 	var identity authIdentity
 	if in.TenantID > 0 {
 		err = s.db.QueryRow(`SELECT m.tenant_id,m.role FROM memberships m WHERE m.user_id=? AND m.tenant_id=?`,userID,in.TenantID).Scan(&identity.TenantID,&identity.Role)
