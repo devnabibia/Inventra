@@ -56,7 +56,8 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 	var in struct { Email string `json:"email"` }
 	if err := decode(w, r, &in); err != nil { return err }
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if _, err := mail.ParseAddress(email); err != nil || len(email) > 254 {
+	parsedEmail, parseErr := mail.ParseAddress(email)
+	if parseErr != nil || parsedEmail.Address != email || len(email) > 254 {
 		return errf(http.StatusUnprocessableEntity, "enter a valid email address")
 	}
 	now := time.Now().UTC()
@@ -109,17 +110,19 @@ func sendPasswordResetEmail(recipient, token string) error {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return fmt.Errorf("RESET_PASSWORD_URL must be an absolute http(s) URL")
 	}
-	query := u.Query()
-	query.Set("reset_token", token)
-	u.RawQuery = query.Encode()
+	fragment := url.Values{}
+	fragment.Set("reset_token", token)
+	u.Fragment = fragment.Encode()
 	auth := smtp.Auth(nil)
 	if username != "" { auth = smtp.PlainAuth("", username, password, host) }
 	subject := "Reset your Inventra password"
 	body := "We received a request to reset your Inventra password.\r\n\r\n" +
 		"Open this secure, single-use link within 30 minutes:\r\n" + u.String() +
 		"\r\n\r\nIf you did not request this, you can ignore this email.\r\n"
+	fromAddress, err := mail.ParseAddress(from)
+	if err != nil { return fmt.Errorf("SMTP_FROM must be a valid email address") }
 	message := "From: " + from + "\r\nTo: " + recipient + "\r\nSubject: " + subject + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + body
-	return smtp.SendMail(host+":"+port, auth, from, []string{recipient}, []byte(message))
+	return smtp.SendMail(host+":"+port, auth, fromAddress.Address, []string{recipient}, []byte(message))
 }
 
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
