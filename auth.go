@@ -180,6 +180,12 @@ func (s *Server) identityFromRequest(r *http.Request) (*authIdentity, error) {
 		WHERE se.token_hash=? AND se.expires_at>? AND u.is_active=1`,tokenHash(token),ts(time.Now().UTC())).Scan(
 		&identity.UserID,&identity.TenantID,&identity.Email,&identity.FullName,&identity.Role)
 	if err != nil { return nil, errf(http.StatusUnauthorized,"invalid or expired session") }
+	if !platformAdminEmailAllowed(identity.Email) {
+		var tenantStatus string
+		statusErr := s.db.QueryRow(`SELECT status FROM platform_tenant_status WHERE tenant_id=?`, identity.TenantID).Scan(&tenantStatus)
+		if statusErr == nil && tenantStatus == "suspended" { return nil, errf(http.StatusForbidden, "this business workspace is suspended; contact Inventra support") }
+		if statusErr != nil && statusErr != sql.ErrNoRows { return nil, statusErr }
+	}
 	return &identity,nil
 }
 
