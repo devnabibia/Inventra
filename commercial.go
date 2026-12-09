@@ -63,13 +63,20 @@ func (s *Server) billingPlans(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) billingSubscription(w http.ResponseWriter, r *http.Request) error {
-	identity, err := s.identityFromRequest(r); if err != nil { return err }
-	var slug, status, startsAt, renewsAt string
-	var amount int64
-	err = s.db.QueryRow(`SELECT plan_slug,status,amount_kes,COALESCE(starts_at,''),COALESCE(renews_at,'') FROM platform_subscriptions WHERE tenant_id=?`,identity.TenantID).Scan(&slug,&status,&amount,&startsAt,&renewsAt)
-	if err == sql.ErrNoRows { return writeJSON(w,http.StatusOK,map[string]any{"plan":"free","status":"active","amount_kes":0,"currency":"KES"}) }
+	identity, err := s.identityFromRequest(r)
 	if err != nil { return err }
-	return writeJSON(w,http.StatusOK,map[string]any{"plan":slug,"status":status,"amount_kes":amount,"currency":"KES","starts_at":startsAt,"renews_at":renewsAt})
+	state, err := s.refreshSubscriptionLifecycle(identity.TenantID, time.Now().UTC())
+	if err != nil { return err }
+	if state.Plan == "free" {
+		return writeJSON(w, http.StatusOK, map[string]any{"plan":"free","status":"active","amount_kes":0,"currency":"KES"})
+	}
+	var amount int64
+	if err := s.db.QueryRow(`SELECT amount_kes FROM platform_subscriptions WHERE tenant_id=?`, identity.TenantID).Scan(&amount); err != nil { return err }
+	return writeJSON(w, http.StatusOK, map[string]any{
+		"plan":state.Plan,"status":state.Status,"amount_kes":amount,"currency":"KES",
+		"renews_at":state.RenewsAt,"grace_ends_at":state.GraceEndsAt,
+		"grace_period_days":int(subscriptionGracePeriod/(24*time.Hour)),
+	})
 }
 
 func (s *Server) changeBillingPlan(w http.ResponseWriter, r *http.Request) error {
