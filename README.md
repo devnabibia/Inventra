@@ -178,3 +178,18 @@ See [OPERATIONS.md](OPERATIONS.md) for the scheduled encrypted PostgreSQL backup
 ## Quality checks
 
 GitHub Actions runs race-enabled tests and a compile check on pushes and pull requests. HTTP responses include baseline security headers.
+
+### Optional password recovery email configuration
+
+The forgot-password flow sends a single-use link that expires after 30 minutes. Configure these values on the **staging API service** before testing email delivery; keep credentials in Render environment settings, never in Git or the frontend.
+
+| Variable | Purpose |
+|---|---|
+| `SMTP_HOST` | SMTP server hostname |
+| `SMTP_PORT` | SMTP submission port, normally `587` with STARTTLS |
+| `SMTP_USERNAME` | SMTP account username (optional for providers that do not require it) |
+| `SMTP_PASSWORD` | SMTP password or provider SMTP key |
+| `SMTP_FROM` | Verified sender address, e.g. `Inventra <no-reply@example.com>` |
+| `RESET_PASSWORD_URL` | Public dashboard origin, e.g. `https://inventra-staging-dashboard.onrender.com/` |
+
+The reset token is carried in the URL fragment, stored server-side only as a SHA-256 hash, and can be consumed once. Successful resets revoke all active sessions. Reset request responses do not disclose whether an email belongs to an account.
