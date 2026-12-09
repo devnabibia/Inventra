@@ -42,7 +42,6 @@ func (s *Server) startSubscriptionMpesa(w http.ResponseWriter, r *http.Request) 
 	id, err := newPaymentID()
 	if err != nil { return err }
 	now := time.Now().UTC()
-	if _, err := s.db.Exec(`INSERT INTO platform_subscriptions(tenant_id,plan_slug,status,amount_kes,starts_at,renews_at,created_at,updated_at) VALUES(?,?,'pending_payment',?,NULL,NULL,?,?) ON CONFLICT(tenant_id) DO UPDATE SET plan_slug=excluded.plan_slug,status='pending_payment',amount_kes=excluded.amount_kes,starts_at=NULL,renews_at=NULL,updated_at=excluded.updated_at`, identity.TenantID, in.Plan, price, ts(now), ts(now)); err != nil { return err }
 	if _, err := s.db.Exec(`INSERT INTO platform_subscription_payments(id,tenant_id,plan_slug,amount_kes,phone,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)`,
 		id, identity.TenantID, in.Plan, price, phone, ts(now), ts(now)); err != nil { return err }
 
