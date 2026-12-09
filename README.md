@@ -71,10 +71,15 @@ The API listens on `http://localhost:8080` by default.
 | `DATABASE_URL` | empty | Optional PostgreSQL connection URL; when set, PostgreSQL replaces SQLite |
 | `DB_PATH` | `inventory.db` | SQLite database path when `DATABASE_URL` is empty |
 | `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests |
+| `PLATFORM_ADMIN_EMAILS` | empty | Comma-separated existing Inventra login emails allowed to access the developer console; configure only on the API service |
 | `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
+
+### Developer console access
+
+The **Platform admin** area is available only to accounts whose exact login email is listed in the API service's `PLATFORM_ADMIN_EMAILS` environment variable. Set one or more existing account emails as a comma-separated list in Render (for example, `developer@example.com`). Sign in to Inventra with that account; the Platform admin navigation item appears after the API confirms the allowlist. This setting is server-side and must never be replaced with a client-side role or browser flag. The developer console reports safe readiness indicators only; secret values remain in Render and provider dashboards.
 
 ## Run with Docker Compose
 
