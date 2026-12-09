@@ -22,6 +22,7 @@
   let tickets = [];
   let securityEvents = [];
   let planDrafts = {};
+  let businessBusy = null;
   let announcementForm = { title: '', body: '', published: true };
 
 
@@ -91,6 +92,18 @@
   async function updateTicket(ticket, status) {
     try { await request('/platform/support/tickets/' + ticket.id, { method: 'PATCH', body: JSON.stringify({ status }) }); tickets = await request('/platform/support/tickets'); }
     catch (err) { error = err.message; }
+  }
+
+  async function setBusinessStatus(business, status) {
+    const action = status === 'suspended' ? 'Suspend' : 'Reactivate';
+    if (!window.confirm(action + ' ' + business.name + '?')) return;
+    businessBusy = business.id; error = '';
+    try {
+      await request('/platform/businesses/' + business.id + '/status', { method: 'PATCH', body: JSON.stringify({ status }) });
+      businesses = await request('/platform/businesses');
+      overview = await request('/platform/overview');
+    } catch (err) { error = err.message || 'Could not update business status.'; }
+    finally { businessBusy = null; }
   }
 
   async function toggleUser(user) {
@@ -231,7 +244,7 @@
         <div class="table-wrap"><table>
           <thead><tr><th>Business</th><th>Business ID</th><th>Members</th><th>Owners</th><th>Created</th><th>Status</th><th>Access</th></tr></thead>
           <tbody>{#each businesses as business}
-            <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td><td>{business.status || 'active'}</td><td><button class="btn compact" onclick={() => setBusinessStatus(business, business.status === 'suspended' ? 'active' : 'suspended')}>{business.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td></tr>
+            <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td><td>{business.status || 'active'}</td><td><button class="btn compact" disabled={businessBusy === business.id} onclick={() => setBusinessStatus(business, business.status === 'suspended' ? 'active' : 'suspended')}>{business.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td></tr>
           {/each}</tbody>
         </table></div>
       {:else}
