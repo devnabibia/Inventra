@@ -17,6 +17,7 @@
   let authMode = 'login';
   let authForm = { email: '', password: '', business_name: '', full_name: '' };
   let authConfirmPassword = '';
+  let resetForm = { token: '', password: '', confirmPassword: '' };
   let loading = false;
   let busy = false;
   let error = '';
@@ -343,6 +344,29 @@
     } finally {
       loading = false;
     }
+  }
+
+  function beginPasswordReset() {
+    authMode = 'reset-request'; authForm.password = ''; error = ''; notice = '';
+  }
+  async function requestPasswordReset(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email: authForm.email.trim().toLowerCase() }) });
+      notice = result.message || 'If an account exists for that email, a reset link will be sent shortly.';
+    } catch (err) { error = err.message; } finally { busy = false; }
+  }
+  async function confirmPasswordReset(event) {
+    event.preventDefault(); error = ''; notice = '';
+    if (resetForm.password.length < 10 || resetForm.password.length > 128) { error = 'Use a password between 10 and 128 characters.'; return; }
+    if (resetForm.password !== resetForm.confirmPassword) { error = 'Your passwords do not match.'; return; }
+    busy = true;
+    try {
+      const result = await api('/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify({ token: resetForm.token, password: resetForm.password }) });
+      authMode = 'login'; authForm.password = ''; resetForm = { token: '', password: '', confirmPassword: '' };
+      const cleanURL = new URL(window.location.href); cleanURL.searchParams.delete('reset_token'); window.history.replaceState({}, '', cleanURL.toString());
+      notice = result.message || 'Password updated. Sign in again with your new password.';
+    } catch (err) { error = err.message; } finally { busy = false; }
   }
 
   async function submitAuth(event) {
@@ -1197,6 +1221,8 @@
   }
 
   onMount(() => {
+    const resetToken = new URLSearchParams(window.location.search).get('reset_token');
+    if (resetToken) { resetForm.token = resetToken; authMode = 'reset-confirm'; }
     const onlineHandler = () => syncOfflineSales();
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -1230,23 +1256,42 @@
     <section class="auth-panel">
       <div class="auth-card">
         <div class="mobile-brand brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
-        <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : 'GET STARTED'}</span>
-        <h2>{authMode === 'login' ? 'Sign in to Inventra' : 'Create your workspace'}</h2>
-        <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : 'Set up your business account in a few steps.'}</p>
+        <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : authMode === 'register' ? 'GET STARTED' : authMode === 'reset-request' ? 'ACCOUNT RECOVERY' : 'SECURE YOUR ACCOUNT'}</span>
+        <h2>{authMode === 'login' ? 'Sign in to Inventra' : authMode === 'register' ? 'Create your workspace' : authMode === 'reset-request' ? 'Reset your password' : 'Choose a new password'}</h2>
+        <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : authMode === 'register' ? 'Set up your business account in a few steps.' : authMode === 'reset-request' ? 'Enter your account email and we will send a secure reset link if it matches an account.' : 'Your reset link is valid for 30 minutes and can only be used once.'}</p>
         {#if error}<div class="alert error">{error}</div>{/if}
-        <form onsubmit={submitAuth} class="form-stack">
-          {#if authMode === 'register'}
-            <label>Business name<input bind:value={authForm.business_name} required maxlength="100" placeholder="e.g. Nabibia Stores" /></label>
-            <label>Your full name<input bind:value={authForm.full_name} required maxlength="100" placeholder="Full name" /></label>
+        {#if notice}<div class="alert success">{notice}</div>{/if}
+        {#if authMode === 'reset-request'}
+          <form onsubmit={requestPasswordReset} class="form-stack">
+            <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
+            <button class="btn primary full" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'} <span>→</span></button>
+          </form>
+          <p class="switch-auth"><button class="text-button" onclick={() => { authMode = 'login'; error = ''; notice = ''; }}>← Back to sign in</button></p>
+        {:else if authMode === 'reset-confirm'}
+          <form onsubmit={confirmPasswordReset} class="form-stack">
+            <label>New password<input type="password" bind:value={resetForm.password} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="At least 10 characters" /></label>
+            <label>Confirm new password<input type="password" bind:value={resetForm.confirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter it again" /></label>
+            <button class="btn primary full" disabled={busy}>{busy ? 'Updating…' : 'Update password'} <span>→</span></button>
+          </form>
+          <p class="switch-auth"><button class="text-button" onclick={() => { authMode = 'login'; resetForm = { token: '', password: '', confirmPassword: '' }; error = ''; }}>← Back to sign in</button></p>
+        {:else}
+          <form onsubmit={submitAuth} class="form-stack">
+            {#if authMode === 'register'}
+              <label>Business name<input bind:value={authForm.business_name} required maxlength="100" placeholder="e.g. Nabibia Stores" /></label>
+              <label>Your full name<input bind:value={authForm.full_name} required maxlength="100" placeholder="Full name" /></label>
+            {/if}
+            <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
+            <label>Password<input type="password" bind:value={authForm.password} required minlength="10" maxlength="128" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
+            {#if authMode === 'register'}
+              <label>Confirm password<input type="password" bind:value={authConfirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter the same password again" /></label>
+            {/if}
+            <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
+          </form>
+          {#if authMode === 'login'}
+            <p class="switch-auth"><button class="text-button" onclick={beginPasswordReset}>Forgot password?</button></p>
           {/if}
-          <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
-          <label>Password<input type="password" bind:value={authForm.password} required minlength="10" maxlength="128" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
-          {#if authMode === 'register'}
-            <label>Confirm password<input type="password" bind:value={authConfirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter the same password again" /></label>
-          {/if}
-          <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
-        </form>
-        <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; authForm.password = ''; authConfirmPassword = ''; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+          <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; authForm.password = ''; authConfirmPassword = ''; error = ''; notice = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+        {/if}
         <p class="security-note"><span>⌑</span> Secure sessions · Your business data stays separate</p>
       </div>
     </section>
