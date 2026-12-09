@@ -1393,6 +1393,17 @@
           <section class="panel"><div class="panel-heading"><div><h3>Subscription payment history</h3><p>Latest M-Pesa subscription attempts for this business.</p></div></div>
             {#if billingPayments.length}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Receipt</th></tr></thead><tbody>{#each billingPayments as payment}<tr><td>{dateLabel(payment.created_at)}</td><td>{payment.plan}</td><td>{money(payment.amount_kes)}</td><td>{payment.status}</td><td>{payment.receipt || '—'}</td></tr>{/each}</tbody></table></div>{:else}<p class="muted">No subscription payments yet.</p>{/if}
           </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Platform announcements</h3><p>Updates from the Inventra team.</p></div></div>
+            {#if platformAnnouncements.length}{#each platformAnnouncements as item}<article class="platform-announcement-item"><strong>{item.title}</strong><p>{item.body}</p><small>{dateLabel(item.created_at)}</small></article>{/each}{:else}<p class="muted">No current announcements.</p>{/if}
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Contact support</h3><p>Submit an issue to the Inventra support team and track its status.</p></div></div>
+            <form class="form-stack" onsubmit={submitSupportTicket}>
+              <label>Subject<input bind:value={supportForm.subject} maxlength="160" required placeholder="What do you need help with?" /></label>
+              <label>Details<textarea bind:value={supportForm.message} maxlength="5000" rows="4" required placeholder="Describe the issue…"></textarea></label>
+              <button class="btn primary" type="submit" disabled={supportBusy}>{supportBusy ? 'Submitting…' : 'Submit support request'}</button>
+            </form>
+            {#if supportTickets.length}<div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Subject</th><th>Status</th></tr></thead><tbody>{#each supportTickets as ticket}<tr><td>{dateLabel(ticket.created_at)}</td><td>{ticket.subject}</td><td>{ticket.status}</td></tr>{/each}</tbody></table></div>{/if}
+          </section>
         {:else if view === 'overview'}
           <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>A clear view of today's activity and your business performance.</p></div><button class="btn secondary" onclick={refreshData} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh overview'}</button></div>
           <section class="metric-grid overview-metrics">
