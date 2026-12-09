@@ -124,6 +124,12 @@
   $: syncableOfflineSales = pendingOfflineSales.filter(item => Number(item.ownerUserId) === Number(user?.user_id));
   let syncingOffline = false;
   let mpesaPhone = '';
+  let billingPlans = [];
+  let billingCurrent = null;
+  let billingPayments = [];
+  let billingPhone = '';
+  let billingPlan = 'starter';
+  let billingBusy = false;
   let paymentIntentId = '';
   let providerPaymentStatus = '';
   let cardIntentId = '';
@@ -157,6 +163,7 @@
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'team', label: 'Team', icon: '♙' },
+    { id: 'billing', label: 'Plans & Billing', icon: 'KSh' },
     { id: 'platform', label: 'Super Admin', icon: '⚙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
@@ -197,6 +204,24 @@
       if (!navigator.onLine) throw new Error('You are offline. Check your internet connection and retry.');
       throw err;
     } finally { window.clearTimeout(timeout); }
+  }
+
+  async function loadBilling() {
+    try {
+      const [plans, current, payments] = await Promise.all([api('/billing/plans'), api('/billing/subscription'), api('/billing/subscription/payments')]);
+      billingPlans = plans || []; billingCurrent = current; billingPayments = payments || [];
+      if (!billingPlans.some(plan => plan.slug === billingPlan && plan.monthly_price_kes > 0)) billingPlan = billingPlans.find(plan => plan.monthly_price_kes > 0)?.slug || 'starter';
+    } catch (err) { error = err.message || 'Could not load subscription details.'; }
+  }
+  async function startSubscriptionPayment(event) {
+    event.preventDefault();
+    if (!billingPhone.trim()) { error = 'Enter the M-Pesa phone number to receive the payment prompt.'; return; }
+    billingBusy = true; error = ''; notice = '';
+    try {
+      const result = await api('/billing/subscription/mpesa', { method: 'POST', body: JSON.stringify({ plan: billingPlan, phone: billingPhone }) });
+      notice = result.message || 'M-Pesa prompt sent. Complete payment on your phone.'; await loadBilling();
+    } catch (err) { error = err.message || 'Could not start subscription payment.'; }
+    finally { billingBusy = false; }
   }
 
   async function loadPaymentConfig() {
@@ -1307,7 +1332,7 @@
       <div class="workspace-label">BUSINESS DASHBOARD</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
-          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); if (item.id === 'billing') loadBilling(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
         {/each}
         <button class="nav-link signout-nav-link" type="button" onclick={logout} disabled={busy} title="Sign out">
           <span class="nav-icon" aria-hidden="true">↪</span><span class="nav-label">Sign out</span>
