@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"bytes"
+	"io"
 	"fmt"
 	"net"
 	"log"
 	"net/http"
 	"net/mail"
-	"net/smtp"
 	"net/url"
 	"os"
 	"strings"
@@ -108,14 +110,14 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 }
 
 func sendPasswordResetEmail(recipient, token string) error {
-	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
-	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
-	username := os.Getenv("SMTP_USERNAME")
-	password := os.Getenv("SMTP_PASSWORD")
-	from := strings.TrimSpace(os.Getenv("SMTP_FROM"))
+	apiKey := strings.TrimSpace(os.Getenv("RESEND_API_KEY"))
+	from := strings.TrimSpace(os.Getenv("RESEND_FROM"))
 	baseURL := strings.TrimSpace(os.Getenv("RESET_PASSWORD_URL"))
-	if host == "" || port == "" || from == "" || baseURL == "" {
-		return fmt.Errorf("password reset email is not configured: set SMTP_HOST, SMTP_PORT, SMTP_FROM and RESET_PASSWORD_URL")
+	if apiKey == "" || from == "" || baseURL == "" {
+		return fmt.Errorf("password reset email is not configured: set RESEND_API_KEY, RESEND_FROM and RESET_PASSWORD_URL")
+	}
+	if strings.ContainsAny(apiKey, "\r\n") {
+		return fmt.Errorf("RESEND_API_KEY contains invalid characters")
 	}
 	u, err := url.Parse(baseURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -124,16 +126,42 @@ func sendPasswordResetEmail(recipient, token string) error {
 	fragment := url.Values{}
 	fragment.Set("reset_token", token)
 	u.Fragment = fragment.Encode()
-	auth := smtp.Auth(nil)
-	if username != "" { auth = smtp.PlainAuth("", username, password, host) }
-	subject := "Reset your Inventra password"
-	body := "We received a request to reset your Inventra password.\r\n\r\n" +
-		"Open this secure, single-use link within 30 minutes:\r\n" + u.String() +
-		"\r\n\r\nIf you did not request this, you can ignore this email.\r\n"
+
 	fromAddress, err := mail.ParseAddress(from)
-	if err != nil { return fmt.Errorf("SMTP_FROM must be a valid email address") }
-	message := "From: " + from + "\r\nTo: " + recipient + "\r\nSubject: " + subject + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + body
-	return smtp.SendMail(host+":"+port, auth, fromAddress.Address, []string{recipient}, []byte(message))
+	if err != nil || fromAddress.Address == "" {
+		return fmt.Errorf("RESEND_FROM must be a valid verified sender address")
+	}
+	payload := struct {
+		From    string   `json:"from"`
+		To      []string `json:"to"`
+		Subject string   `json:"subject"`
+		Text    string   `json:"text"`
+	}{
+		From: from,
+		To: []string{recipient},
+		Subject: "Reset your Inventra password",
+		Text: "We received a request to reset your Inventra password.\n\n" +
+			"Open this secure, single-use link within 30 minutes:\n" + u.String() +
+			"\n\nIf you did not request this, you can ignore this email.\n",
+	}
+	body, err := json.Marshal(payload)
+	if err != nil { return fmt.Errorf("encode password reset email: %w", err) }
+	req, err := http.NewRequest(http.MethodPost, "https://api.resend.com/emails", bytes.NewReader(body))
+	if err != nil { return fmt.Errorf("create Resend request: %w", err) }
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil { return fmt.Errorf("connect to Resend API: %w", err) }
+	defer resp.Body.Close()
+	responseBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if readErr != nil { return fmt.Errorf("read Resend response: %w", readErr) }
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Resend API returned %s: %s", resp.Status, strings.TrimSpace(string(responseBody)))
+	}
+	return nil
 }
 
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
