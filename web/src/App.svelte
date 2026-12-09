@@ -130,6 +130,10 @@
   let billingPhone = '';
   let billingPlan = 'starter';
   let billingBusy = false;
+  let platformAnnouncements = [];
+  let supportTickets = [];
+  let supportForm = { subject: '', message: '' };
+  let supportBusy = false;
   let paymentIntentId = '';
   let providerPaymentStatus = '';
   let cardIntentId = '';
@@ -208,11 +212,18 @@
 
   async function loadBilling() {
     try {
-      const [plans, current, payments] = await Promise.all([api('/billing/plans'), api('/billing/subscription'), api('/billing/subscription/payments')]);
-      billingPlans = plans || []; billingCurrent = current; billingPayments = payments || [];
+      const [plans, current, payments, announcements, tickets] = await Promise.all([api('/billing/plans'), api('/billing/subscription'), api('/billing/subscription/payments'), api('/announcements'), api('/support/tickets')]);
+      billingPlans = plans || []; billingCurrent = current; billingPayments = payments || []; platformAnnouncements = announcements || []; supportTickets = tickets || [];
       if (!billingPlans.some(plan => plan.slug === billingPlan && plan.monthly_price_kes > 0)) billingPlan = billingPlans.find(plan => plan.monthly_price_kes > 0)?.slug || 'starter';
     } catch (err) { error = err.message || 'Could not load subscription details.'; }
   }
+  async function submitSupportTicket(event) {
+    event.preventDefault(); supportBusy = true; error = ''; notice = '';
+    try { await api('/support/tickets', { method: 'POST', body: JSON.stringify(supportForm) }); supportForm = { subject: '', message: '' }; supportTickets = await api('/support/tickets'); notice = 'Your support request has been submitted.'; }
+    catch (err) { error = err.message || 'Could not submit support request.'; }
+    finally { supportBusy = false; }
+  }
+
   async function startSubscriptionPayment(event) {
     event.preventDefault();
     if (!billingPhone.trim()) { error = 'Enter the M-Pesa phone number to receive the payment prompt.'; return; }
