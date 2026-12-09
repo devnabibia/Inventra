@@ -390,8 +390,27 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 		if strings.HasPrefix(header, "Bearer ") {
 			identity, err := s.identityFromRequest(r)
 			if err != nil {
-				_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired session"})
+				status := http.StatusUnauthorized
+				message := "invalid or expired session"
+				var apiErr *apiError
+				if errors.As(err, &apiErr) {
+					status = apiErr.Status
+					message = apiErr.Msg
+				}
+				_ = writeJSON(w, status, map[string]string{"error": message})
 				return
+			}
+			if !platformAdminEmailAllowed(identity.Email) {
+				state, lifecycleErr := s.refreshSubscriptionLifecycle(identity.TenantID, time.Now().UTC())
+				if lifecycleErr != nil {
+					log.Printf("subscription lifecycle check failed for tenant %d: %v", identity.TenantID, lifecycleErr)
+					_ = writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not verify subscription status"})
+					return
+				}
+				if state.Status == "expired" && !subscriptionPathAllowedDuringExpiry(r.URL.Path) {
+					subscriptionExpiredResponse(w, state)
+					return
+				}
 			}
 			ctx := context.WithValue(r.Context(), requestIdentityKey{}, *identity)
 			next.ServeHTTP(w, r.WithContext(ctx))
