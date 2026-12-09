@@ -194,7 +194,12 @@ func openRuntimeDB(path string) (*database, error) {
 			db.Close()
 			return nil, fmt.Errorf("connect PostgreSQL: %w", err)
 		}
-		return &database{DB: db, dialect: "postgres"}, nil
+		runtimeDB := &database{DB: db, dialect: "postgres"}
+		if err := ensurePasswordResetSchema(runtimeDB); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("initialize password reset storage: %w", err)
+		}
+		return runtimeDB, nil
 	}
 	db, err := openDB(path)
 	if err != nil { return nil, err }
