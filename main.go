@@ -183,6 +183,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /auth/memberships", wrap(s.listMemberships))
 	mux.HandleFunc("POST /auth/switch", wrap(s.switchMembership))
 	mux.HandleFunc("GET /platform/me", s.requirePlatformAdmin(wrap(s.platformAdminMe)))
+	mux.HandleFunc("GET /platform/runtime", s.requirePlatformAdmin(wrap(s.platformAdminRuntime)))
 	mux.HandleFunc("GET /platform/overview", s.requirePlatformAdmin(wrap(s.platformAdminOverview)))
 	mux.HandleFunc("GET /platform/businesses", s.requirePlatformAdmin(wrap(s.platformAdminBusinesses)))
 	mux.HandleFunc("GET /platform/users", s.requirePlatformAdmin(wrap(s.platformAdminUsers)))
