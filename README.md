@@ -185,11 +185,8 @@ The forgot-password flow sends a single-use link that expires after 30 minutes. 
 
 | Variable | Purpose |
 |---|---|
-| `SMTP_HOST` | SMTP server hostname |
-| `SMTP_PORT` | SMTP submission port, normally `587` with STARTTLS |
-| `SMTP_USERNAME` | SMTP account username (optional for providers that do not require it) |
-| `SMTP_PASSWORD` | SMTP password or provider SMTP key |
-| `SMTP_FROM` | Verified sender address, e.g. `Inventra <no-reply@example.com>` |
+| `RESEND_API_KEY` | Resend API key with permission to send email |
+| `RESEND_FROM` | Sender address on a domain verified in Resend, e.g. `Inventra <no-reply@example.com>` |
 | `RESET_PASSWORD_URL` | Public dashboard origin, e.g. `https://inventra-staging-dashboard.onrender.com/` |
 
-The reset token is carried in the URL fragment, stored server-side only as a SHA-256 hash, and can be consumed once. Successful resets revoke all active sessions. Reset request responses do not disclose whether an email belongs to an account.
+Email is sent through the Resend HTTPS API (port 443), avoiding SMTP port restrictions on hosting platforms. The reset token is carried in the URL fragment, stored server-side only as a SHA-256 hash, and can be consumed once. Successful resets revoke all active sessions. Reset request responses do not disclose whether an email belongs to an account.
