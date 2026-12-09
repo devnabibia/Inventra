@@ -47,6 +47,13 @@ func sha256Hex(value string) string {
 }
 
 func clientIP(r *http.Request) string {
+	// Render's edge proxy appends the connecting client address to this chain.
+	// Use the last value rather than a caller-controlled first entry.
+	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
+		parts := strings.Split(forwarded, ",")
+		candidate := strings.TrimSpace(parts[len(parts)-1])
+		if ip := net.ParseIP(candidate); ip != nil { return ip.String() }
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil && host != "" { return host }
 	return r.RemoteAddr
@@ -78,6 +85,10 @@ func (s *Server) requestPasswordReset(w http.ResponseWriter, r *http.Request) er
 		if emailCount >= 3 || ipCount >= 10 { return nil }
 		if _, err := tx.Exec(`INSERT INTO password_reset_requests(request_key,email_hash,ip_hash,requested_at) VALUES(?,?,?,?)`, requestKey,emailHash,ipHash,ts(now)); err != nil { return err }
 		if userErr == nil {
+			if databaseDialect(tx) == "postgres" {
+				var lockedID int64
+				if err := tx.QueryRow(`SELECT id FROM users WHERE id=? FOR UPDATE`, userID).Scan(&lockedID); err != nil { return err }
+			}
 			if _, err := tx.Exec(`DELETE FROM password_reset_tokens WHERE user_id=?`, userID); err != nil { return err }
 			resetToken, err = randomHex(32)
 			if err != nil { return err }
