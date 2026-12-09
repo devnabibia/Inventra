@@ -2,7 +2,7 @@ name: Web CI
 
 on:
   push:
-    branches: [master, main, build/production-hardening]
+    branches: [master, main, build/production-hardening, "feature/**"]
     paths:
       - "web/**"
       - ".github/workflows/web-ci.yml"
