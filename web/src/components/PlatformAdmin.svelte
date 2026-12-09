@@ -21,6 +21,7 @@
   let announcements = [];
   let tickets = [];
   let planDrafts = {};
+  let announcementForm = { title: '', body: '', published: true };
 
 
   $: filteredUsers = users.filter(user => {
@@ -72,6 +73,23 @@
     if (runtimeResult.status === 'fulfilled') runtime = runtimeResult.value;
     else { runtime = null; runtimeError = runtimeResult.reason?.message || 'Runtime configuration unavailable.'; }
     loading = false;
+  }
+
+  async function savePlan(plan) {
+    const price = Number(planDrafts[plan.slug]);
+    if (!Number.isSafeInteger(price) || price < 0) { error = 'Enter a valid whole-number KSh price.'; return; }
+    try { await request('/platform/plans/' + plan.slug, { method: 'PATCH', body: JSON.stringify({ monthly_price_kes: price, active: plan.active }) });
+      plans = await request('/platform/plans'); planDrafts = Object.fromEntries(plans.map(item => [item.slug, String(item.monthly_price_kes)]));
+    } catch (err) { error = err.message; }
+  }
+  async function publishAnnouncement(event) {
+    event.preventDefault();
+    try { await request('/platform/announcements', { method: 'POST', body: JSON.stringify(announcementForm) }); announcementForm = { title: '', body: '', published: true }; announcements = await request('/platform/announcements'); }
+    catch (err) { error = err.message; }
+  }
+  async function updateTicket(ticket, status) {
+    try { await request('/platform/support/tickets/' + ticket.id, { method: 'PATCH', body: JSON.stringify({ status }) }); tickets = await request('/platform/support/tickets'); }
+    catch (err) { error = err.message; }
   }
 
   async function toggleUser(user) {
