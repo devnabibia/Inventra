@@ -200,6 +200,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /billing/plans", wrap(s.billingPlans))
 	mux.HandleFunc("GET /billing/subscription", wrap(s.billingSubscription))
 	mux.HandleFunc("POST /billing/subscription", wrap(s.changeBillingPlan))
+	mux.HandleFunc("POST /billing/subscription/mpesa", wrap(s.startSubscriptionMpesa))
+	mux.HandleFunc("GET /billing/subscription/payments", wrap(s.subscriptionPaymentHistory))
 	mux.HandleFunc("GET /announcements", wrap(s.publishedAnnouncements))
 	mux.HandleFunc("GET /support/tickets", wrap(s.supportTickets))
 	mux.HandleFunc("POST /support/tickets", wrap(s.createSupportTicket))
