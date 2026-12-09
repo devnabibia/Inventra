@@ -196,3 +196,31 @@ func TestNormalizeKenyanMpesaPhone(t *testing.T) {
 	}
 }
 
+
+
+func TestMpesaCallbackActivatesOnlyVerifiedSubscriptionPayment(t *testing.T) {
+	db, tenantID := paymentTestDB(t)
+	defer db.Close()
+	now := ts(time.Now().UTC())
+	if _, err := db.Exec(`INSERT INTO platform_subscriptions(tenant_id,plan_slug,status,amount_kes,created_at,updated_at) VALUES(?,'starter','pending_payment',500,?,?)`, tenantID, now, now); err != nil { t.Fatal(err) }
+	if _, err := db.Exec(`INSERT INTO platform_subscription_payments(id,tenant_id,plan_slug,amount_kes,phone,checkout_request_id,status,created_at,updated_at) VALUES('subscription-pay-1',?,'starter',500,'254712345678','ws_CO_SUB_TEST','pending',?,?)`, tenantID, now, now); err != nil { t.Fatal(err) }
+	t.Setenv("MPESA_CALLBACK_TOKEN", "test-callback-secret-0123456789abcdef")
+	body := map[string]any{"Body": map[string]any{"stkCallback": map[string]any{
+		"CheckoutRequestID":"ws_CO_SUB_TEST", "ResultCode":0, "ResultDesc":"Success",
+		"CallbackMetadata":map[string]any{"Item":[]any{
+			map[string]any{"Name":"Amount","Value":500},
+			map[string]any{"Name":"MpesaReceiptNumber","Value":"QSUB123XYZ"},
+			map[string]any{"Name":"PhoneNumber","Value":254712345678},
+		}},
+	}}}
+	raw, _ := json.Marshal(body)
+	s := newServer(db, "")
+	req := httptest.NewRequest(http.MethodPost, "/payments/mpesa/callback/test-callback-secret-0123456789abcdef", bytes.NewReader(raw))
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("callback: %d %s", rec.Code, rec.Body.String()) }
+	var paymentStatus, receipt, planStatus string
+	if err := db.QueryRow(`SELECT status,receipt FROM platform_subscription_payments WHERE id='subscription-pay-1'`).Scan(&paymentStatus,&receipt); err != nil { t.Fatal(err) }
+	if err := db.QueryRow(`SELECT status FROM platform_subscriptions WHERE tenant_id=?`,tenantID).Scan(&planStatus); err != nil { t.Fatal(err) }
+	if paymentStatus != "paid" || receipt != "QSUB123XYZ" || planStatus != "active" { t.Fatalf("subscription not activated correctly: payment=%s receipt=%s plan=%s",paymentStatus,receipt,planStatus) }
+}
