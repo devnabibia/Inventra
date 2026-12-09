@@ -157,7 +157,7 @@
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'team', label: 'Team', icon: '♙' },
-    { id: 'platform', label: 'Platform admin', icon: '⚙' },
+    { id: 'platform', label: 'Developer Console', icon: '⚙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
     { id: 'sessions', label: 'Sessions', icon: '⌁' },
@@ -393,7 +393,7 @@
       authConfirmPassword = '';
       view = 'overview';
       await loadPlatformAccess();
-      notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
+      notice = authMode === 'register' ? 'Your Business Dashboard is ready.' : 'Welcome back.';
       await loadMemberships();
       await loadPaymentConfig();
       await refreshData();
@@ -1238,7 +1238,7 @@
 </script>
 
 <svelte:head>
-  <title>Inventra — Inventory workspace</title>
+  <title>Inventra — Business Dashboard</title>
   <meta name="description" content="Manage products, stock, branches and sales with Inventra." />
 </svelte:head>
 
@@ -1249,7 +1249,7 @@
       <div class="auth-copy">
         <span class="eyebrow">INVENTORY, IN CONTROL</span>
         <h1>Know your stock.<br /><em>Grow your business.</em></h1>
-        <p>One clear workspace for products, branches, stock movement and sales performance.</p>
+        <p>One clear dashboard for products, branches, stock movement and sales performance.</p>
         <div class="visual-stats">
           <div><strong>01</strong><span>One live stock ledger</span></div>
           <div><strong>∞</strong><span>Room to grow with your team</span></div>
@@ -1261,7 +1261,7 @@
       <div class="auth-card">
         <div class="mobile-brand brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
         <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : authMode === 'register' ? 'GET STARTED' : authMode === 'reset-request' ? 'ACCOUNT RECOVERY' : 'SECURE YOUR ACCOUNT'}</span>
-        <h2>{authMode === 'login' ? 'Sign in to Inventra' : authMode === 'register' ? 'Create your workspace' : authMode === 'reset-request' ? 'Reset your password' : 'Choose a new password'}</h2>
+        <h2>{authMode === 'login' ? 'Sign in to Inventra' : authMode === 'register' ? 'Create your business account' : authMode === 'reset-request' ? 'Reset your password' : 'Choose a new password'}</h2>
         <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : authMode === 'register' ? 'Set up your business account in a few steps.' : authMode === 'reset-request' ? 'Enter your account email and we will send a secure reset link if it matches an account.' : 'Your reset link is valid for 30 minutes and can only be used once.'}</p>
         {#if error}<div class="alert error">{error}</div>{/if}
         {#if notice}<div class="alert success">{notice}</div>{/if}
@@ -1304,7 +1304,7 @@
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
-      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace-label">BUSINESS DASHBOARD</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
           <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
@@ -1327,8 +1327,8 @@
 
     <main class="main-area">
       <header class="topbar">
-        <div class="crumb"><span>Workspace</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
-        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business workspace" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button><button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
+        <div class="crumb"><span>Business Dashboard</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
+        <div class="top-actions"><span class="live-dot"></span><span>Business dashboard live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button><button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
       </header>
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
@@ -1849,7 +1849,7 @@
             {/if}
           </section>
         {:else if view === 'activity'}
-          <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business workspace.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
+          <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
           <section class="panel">
             <div class="panel-heading"><div><h3>Recent activity</h3><p>Latest 100 recorded state-changing requests</p></div></div>
             {#if auditEvents.length}
@@ -1870,7 +1870,7 @@
             <article><span>Average sale</span><strong>{money(posTodaySales.length ? posTodayRevenue / posTodaySales.length : 0)}</strong><small>Today's completed transactions</small></article>
           </section>
           <section class="panel pos-history-panel">
-            <div class="panel-heading"><div><h3>POS transaction history</h3><p>Latest recorded transactions across this workspace</p></div><span class="count-badge">{sales.length} loaded</span></div>
+            <div class="panel-heading"><div><h3>POS transaction history</h3><p>Latest recorded transactions across this business</p></div><span class="count-badge">{sales.length} loaded</span></div>
             <input class="history-search" bind:value={posHistorySearch} placeholder="Search receipt number, customer or status…" aria-label="Search cashier sales history" />
             {#if posHistorySales.length}
               <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Customer</th><th>Date</th><th>Payment</th><th class="right">Total</th><th>Status</th><th>Action</th></tr></thead><tbody>{#each posHistorySales as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{sale.created_at ? new Date(sale.created_at).toLocaleString('en-KE') : '—'}</td><td>{sale.payment_method || sale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td><button class="text-button" onclick={() => loadReceipt(sale)} disabled={receiptLoadingId === sale.id || sale.status !== 'completed'}>{receiptLoadingId === sale.id ? 'Loading…' : 'Reprint'}</button></td></tr>{/each}</tbody></table></div>
@@ -1901,8 +1901,8 @@
           <section class="metric-grid report-metrics"><article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>Completed sales in date range</small></article><article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(summary.totals?.profit)}</strong><small>Revenue less recorded cost</small></article><article class="metric-card"><div class="metric-top"><span>Orders</span><span class="metric-icon blue">▤</span></div><strong>{summary.totals?.orders || 0}</strong><small>Completed transactions</small></article><article class="metric-card"><div class="metric-top"><span>Average order</span><span class="metric-icon orange">∅</span></div><strong>{money(summary.totals?.avg_order_value)}</strong><small>Average transaction value</small></article></section>
           <section class="content-grid"><article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Ranked by revenue</p></div></div>{#if topProducts.length}<div class="rank-list">{#each topProducts as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>{:else}<div class="empty-state small"><strong>No sales data yet</strong><p>Top products appear after sales are recorded.</p></div>{/if}</article><article class="panel"><div class="panel-heading"><div><h3>Low-stock report</h3><p>Replenishment suggestions</p></div></div>{#if lowStock.length}<div class="attention-list">{#each lowStock as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · Suggested +{item.suggested_reorder}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>{:else}<div class="healthy-state"><span>✓</span><strong>Stock is healthy</strong><p>No reorder alerts at this time.</p></div>{/if}</article></section>
         {/if}
-        {#if loading}<div class="loading-line"><span></span>Updating workspace data…</div>{/if}
-        <footer class="page-footer"><span>Inventra · Inventory workspace</span><span>Built by <strong>Nexora Systems</strong></span></footer>
+        {#if loading}<div class="loading-line"><span></span>Updating business data…</div>{/if}
+        <footer class="page-footer"><span>Inventra · Business Dashboard</span><span>Built by <strong>Nexora Systems</strong></span></footer>
       </div>
     </main>
   </div>
