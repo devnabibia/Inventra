@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Capacitor } from '@capacitor/core';
   import { BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
   import { mountReactInsights } from './react-insights';
@@ -107,6 +107,11 @@
   let posCustomer = '';
   let posCustomerId = '';
   let posBarcode = '';
+  let desktopScannerOpen = false;
+  let desktopVideo;
+  let desktopScanStream = null;
+  let desktopScanTimer = null;
+  let desktopBarcodeDetector = null;
   let posSearch = '';
   let posCategory = 'all';
   let cashReceived = '';
@@ -996,10 +1001,77 @@
     addBarcodeValue(posBarcode);
   }
 
+  function stopDesktopBarcodeScanner() {
+    if (desktopScanTimer) window.clearTimeout(desktopScanTimer);
+    desktopScanTimer = null;
+    if (desktopScanStream) desktopScanStream.getTracks().forEach(track => track.stop());
+    desktopScanStream = null;
+    if (desktopVideo) desktopVideo.srcObject = null;
+    desktopScannerOpen = false;
+    desktopBarcodeDetector = null;
+  }
+
+  async function scanDesktopBarcodeFrame() {
+    if (!desktopScannerOpen || !desktopVideo || !desktopBarcodeDetector) return;
+    try {
+      if (desktopVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        const codes = await desktopBarcodeDetector.detect(desktopVideo);
+        const scanned = codes.find(item => item.rawValue);
+        if (scanned?.rawValue) {
+          const value = scanned.rawValue;
+          stopDesktopBarcodeScanner();
+          posBarcode = value;
+          addBarcodeValue(value);
+          return;
+        }
+      }
+    } catch (err) {
+      error = 'Unable to read this barcode. Adjust the camera and try again.';
+    }
+    if (desktopScannerOpen) desktopScanTimer = window.setTimeout(scanDesktopBarcodeFrame, 180);
+  }
+
+  async function startDesktopBarcodeScanner() {
+    error = ''; notice = '';
+    if (!navigator.mediaDevices?.getUserMedia) {
+      error = 'Camera access requires HTTPS and a supported desktop browser. Use the barcode input as an alternative.';
+      return;
+    }
+    if (!('BarcodeDetector' in window)) {
+      error = 'This browser does not support built-in barcode detection. Use the latest Chrome or Edge, or enter the barcode manually.';
+      return;
+    }
+    try {
+      const formats = await window.BarcodeDetector.getSupportedFormats();
+      const wanted = ['aztec', 'code_128', 'code_39', 'ean_13', 'ean_8', 'itf', 'pdf417', 'qr_code', 'upc_a', 'upc_e'];
+      const supportedFormats = wanted.filter(format => formats.includes(format));
+      if (!supportedFormats.length) {
+        error = 'This browser cannot read the supported barcode formats. Enter the barcode manually.';
+        return;
+      }
+      desktopBarcodeDetector = new window.BarcodeDetector({ formats: supportedFormats });
+      desktopScanStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      desktopScannerOpen = true;
+      await tick();
+      if (!desktopVideo) throw new Error('Camera preview could not be opened.');
+      desktopVideo.srcObject = desktopScanStream;
+      await desktopVideo.play();
+      scanDesktopBarcodeFrame();
+    } catch (err) {
+      stopDesktopBarcodeScanner();
+      error = err?.name === 'NotAllowedError'
+        ? 'Camera permission was denied. Allow camera access in your browser settings and try again.'
+        : err?.message || 'Unable to open the desktop camera. Check camera permissions and try again.';
+    }
+  }
+
   async function scanProductBarcode() {
     if (!posShift || busy) return;
     if (!Capacitor.isNativePlatform()) {
-      error = 'Camera scanning is available in the Inventra Android app. You can still enter a product SKU here.';
+      await startDesktopBarcodeScanner();
       return;
     }
     busy = true; error = ''; notice = '';
@@ -1269,7 +1341,7 @@
     if (token) {
       loadPlatformAccess().then(loadMemberships).then(loadPaymentConfig).then(refreshData).then(loadStockBatches).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
-    return () => window.removeEventListener('online', onlineHandler);
+    return () => { window.removeEventListener('online', onlineHandler); stopDesktopBarcodeScanner(); };
   });
 </script>
 
@@ -1969,6 +2041,15 @@
           <div class="page-heading"><div><span class="eyebrow">BUSINESS PERFORMANCE</span><h1>Reports</h1><p>Understand revenue, profit and inventory health.</p></div><button class="btn secondary" onclick={refreshData}>↻ Refresh reports</button></div>
           <section class="metric-grid report-metrics"><article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>Completed sales in date range</small></article><article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(summary.totals?.profit)}</strong><small>Revenue less recorded cost</small></article><article class="metric-card"><div class="metric-top"><span>Orders</span><span class="metric-icon blue">▤</span></div><strong>{summary.totals?.orders || 0}</strong><small>Completed transactions</small></article><article class="metric-card"><div class="metric-top"><span>Average order</span><span class="metric-icon orange">∅</span></div><strong>{money(summary.totals?.avg_order_value)}</strong><small>Average transaction value</small></article></section>
           <section class="content-grid"><article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Ranked by revenue</p></div></div>{#if topProducts.length}<div class="rank-list">{#each topProducts as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>{:else}<div class="empty-state small"><strong>No sales data yet</strong><p>Top products appear after sales are recorded.</p></div>{/if}</article><article class="panel"><div class="panel-heading"><div><h3>Low-stock report</h3><p>Replenishment suggestions</p></div></div>{#if lowStock.length}<div class="attention-list">{#each lowStock as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · Suggested +{item.suggested_reorder}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>{:else}<div class="healthy-state"><span>✓</span><strong>Stock is healthy</strong><p>No reorder alerts at this time.</p></div>{/if}</article></section>
+        {/if}
+        {#if desktopScannerOpen}
+          <div class="scanner-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) stopDesktopBarcodeScanner(); }}>
+            <section class="scanner-dialog" role="dialog" aria-modal="true" aria-labelledby="desktop-scanner-title">
+              <div class="panel-heading"><div><h3 id="desktop-scanner-title">Scan product barcode</h3><p>Point your desktop camera at the product barcode.</p></div><button class="btn secondary" type="button" onclick={stopDesktopBarcodeScanner}>Close</button></div>
+              <video bind:this={desktopVideo} class="scanner-video" autoplay playsinline muted></video>
+              <p class="scanner-hint">Keep the barcode inside the camera view. Scanning will add the matching product to your cart.</p>
+            </section>
+          </div>
         {/if}
         {#if loading}<div class="loading-line"><span></span>Updating business data…</div>{/if}
         <footer class="page-footer"><span>Inventra · Business Dashboard</span><span>Developed by <strong>Nabibia Systems</strong></span></footer>
