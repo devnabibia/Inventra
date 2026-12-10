@@ -172,7 +172,29 @@ func (s *Server) mpesaCallback(w http.ResponseWriter,r *http.Request) error {
 	err:=s.db.QueryRow(`SELECT status,COALESCE(provider_reference,''),COALESCE(phone,''),amount_cents
 		FROM payment_intents WHERE provider='mpesa' AND provider_request_id=?`,cb.CheckoutRequestID).
 		Scan(&intentStatus,&storedReceipt,&storedPhone,&expectedAmount)
-	if errors.Is(err,sql.ErrNoRows) { return mpesaCallbackAccepted(w) }
+	if errors.Is(err,sql.ErrNoRows) {
+		var subID, plan, subStatus, storedPhone string
+		var subAmount int64
+		err = s.db.QueryRow(`SELECT id,tenant_id,plan_slug,amount_kes,phone,status FROM platform_subscription_payments WHERE checkout_request_id=?`, cb.CheckoutRequestID).
+			Scan(&subID, new(int64), &plan, &subAmount, &storedPhone, &subStatus)
+		if errors.Is(err, sql.ErrNoRows) { return mpesaCallbackAccepted(w) }
+		if err != nil { return err }
+		if subStatus != "pending" { return mpesaCallbackAccepted(w) }
+		if cb.ResultCode == 0 {
+			if receipt == "" || paidAmount != subAmount*100 || phone == "" || phone != normalizeKenyanPhone(storedPhone) { return mpesaCallbackAccepted(w) }
+			res, err := s.db.Exec(`UPDATE platform_subscription_payments SET status='paid',receipt=?,updated_at=? WHERE checkout_request_id=? AND status='pending' AND amount_kes=? AND phone=?`, receipt, ts(time.Now().UTC()), cb.CheckoutRequestID, subAmount, phone)
+			if err != nil { return err }
+			n, _ := res.RowsAffected()
+			if n == 1 {
+				now := time.Now().UTC()
+				_, err = s.db.Exec(`INSERT INTO platform_subscriptions(tenant_id,plan_slug,status,amount_kes,starts_at,renews_at,created_at,updated_at) SELECT tenant_id,?,'active',?,?,?,?,? FROM platform_subscription_payments WHERE id=? ON CONFLICT(tenant_id) DO UPDATE SET plan_slug=excluded.plan_slug,status='active',amount_kes=excluded.amount_kes,starts_at=excluded.starts_at,renews_at=excluded.renews_at,updated_at=excluded.updated_at`, plan, subAmount, ts(now), ts(now.AddDate(0,1,0)), ts(now), ts(now), subID)
+				if err != nil { return err }
+			}
+		} else {
+			if _, err := s.db.Exec(`UPDATE platform_subscription_payments SET status='failed',updated_at=? WHERE checkout_request_id=? AND status='pending'`, ts(time.Now().UTC()), cb.CheckoutRequestID); err != nil { return err }
+		}
+		return mpesaCallbackAccepted(w)
+	}
 	if err!=nil{return err}
 	if intentStatus!="pending" { return mpesaCallbackAccepted(w) }
 	if cb.ResultCode==0 {

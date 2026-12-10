@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Capacitor } from '@capacitor/core';
   import { BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
   import { mountReactInsights } from './react-insights';
@@ -17,6 +17,7 @@
   let authMode = 'login';
   let authForm = { email: '', password: '', business_name: '', full_name: '' };
   let authConfirmPassword = '';
+  let resetForm = { token: '', password: '', confirmPassword: '' };
   let loading = false;
   let busy = false;
   let error = '';
@@ -106,6 +107,11 @@
   let posCustomer = '';
   let posCustomerId = '';
   let posBarcode = '';
+  let desktopScannerOpen = false;
+  let desktopVideo;
+  let desktopScanStream = null;
+  let desktopScanTimer = null;
+  let desktopBarcodeDetector = null;
   let posSearch = '';
   let posCategory = 'all';
   let cashReceived = '';
@@ -123,6 +129,16 @@
   $: syncableOfflineSales = pendingOfflineSales.filter(item => Number(item.ownerUserId) === Number(user?.user_id));
   let syncingOffline = false;
   let mpesaPhone = '';
+  let billingPlans = [];
+  let billingCurrent = null;
+  let billingPayments = [];
+  let billingPhone = '';
+  let billingPlan = 'starter';
+  let billingBusy = false;
+  let platformAnnouncements = [];
+  let supportTickets = [];
+  let supportForm = { subject: '', message: '' };
+  let supportBusy = false;
   let paymentIntentId = '';
   let providerPaymentStatus = '';
   let cardIntentId = '';
@@ -156,7 +172,8 @@
     { id: 'stocktakes', label: 'Stocktake', icon: '✓' },
     { id: 'sales', label: 'Sales', icon: '↗' },
     { id: 'team', label: 'Team', icon: '♙' },
-    { id: 'platform', label: 'Platform admin', icon: '⚙' },
+    { id: 'billing', label: 'Plans & Billing', icon: '▤' },
+    { id: 'platform', label: 'Super Admin', icon: '⚙' },
     { id: 'activity', label: 'Activity log', icon: '◷' },
     { id: 'alerts', label: 'Stock alerts', icon: '⚑' },
     { id: 'sessions', label: 'Sessions', icon: '⌁' },
@@ -196,6 +213,31 @@
       if (!navigator.onLine) throw new Error('You are offline. Check your internet connection and retry.');
       throw err;
     } finally { window.clearTimeout(timeout); }
+  }
+
+  async function loadBilling() {
+    try {
+      const [plans, current, payments, announcements, tickets] = await Promise.all([api('/billing/plans'), api('/billing/subscription'), api('/billing/subscription/payments'), api('/announcements'), api('/support/tickets')]);
+      billingPlans = plans || []; billingCurrent = current; billingPayments = payments || []; platformAnnouncements = announcements || []; supportTickets = tickets || [];
+      if (!billingPlans.some(plan => plan.slug === billingPlan && plan.monthly_price_kes > 0)) billingPlan = billingPlans.find(plan => plan.monthly_price_kes > 0)?.slug || 'starter';
+    } catch (err) { error = err.message || 'Could not load subscription details.'; }
+  }
+  async function submitSupportTicket(event) {
+    event.preventDefault(); supportBusy = true; error = ''; notice = '';
+    try { await api('/support/tickets', { method: 'POST', body: JSON.stringify(supportForm) }); supportForm = { subject: '', message: '' }; supportTickets = await api('/support/tickets'); notice = 'Your support request has been submitted.'; }
+    catch (err) { error = err.message || 'Could not submit support request.'; }
+    finally { supportBusy = false; }
+  }
+
+  async function startSubscriptionPayment(event) {
+    event.preventDefault();
+    if (!billingPhone.trim()) { error = 'Enter the M-Pesa phone number to receive the payment prompt.'; return; }
+    billingBusy = true; error = ''; notice = '';
+    try {
+      const result = await api('/billing/subscription/mpesa', { method: 'POST', body: JSON.stringify({ plan: billingPlan, phone: billingPhone }) });
+      notice = result.message || 'M-Pesa prompt sent. Complete payment on your phone.'; await loadBilling();
+    } catch (err) { error = err.message || 'Could not start subscription payment.'; }
+    finally { billingBusy = false; }
   }
 
   async function loadPaymentConfig() {
@@ -345,6 +387,29 @@
     }
   }
 
+  function beginPasswordReset() {
+    authMode = 'reset-request'; authForm.password = ''; error = ''; notice = '';
+  }
+  async function requestPasswordReset(event) {
+    event.preventDefault(); busy = true; error = ''; notice = '';
+    try {
+      const result = await api('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email: authForm.email.trim().toLowerCase() }) });
+      notice = result.message || 'If an account exists for that email, a reset link will be sent shortly.';
+    } catch (err) { error = err.message; } finally { busy = false; }
+  }
+  async function confirmPasswordReset(event) {
+    event.preventDefault(); error = ''; notice = '';
+    if (resetForm.password.length < 10 || resetForm.password.length > 128) { error = 'Use a password between 10 and 128 characters.'; return; }
+    if (resetForm.password !== resetForm.confirmPassword) { error = 'Your passwords do not match.'; return; }
+    busy = true;
+    try {
+      const result = await api('/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify({ token: resetForm.token, password: resetForm.password }) });
+      authMode = 'login'; authForm.password = ''; resetForm = { token: '', password: '', confirmPassword: '' };
+      const cleanURL = new URL(window.location.href); cleanURL.hash = ''; window.history.replaceState({}, '', cleanURL.toString());
+      notice = result.message || 'Password updated. Sign in again with your new password.';
+    } catch (err) { error = err.message; } finally { busy = false; }
+  }
+
   async function submitAuth(event) {
     event.preventDefault();
     error = '';
@@ -369,7 +434,7 @@
       authConfirmPassword = '';
       view = 'overview';
       await loadPlatformAccess();
-      notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
+      notice = authMode === 'register' ? 'Your Business Dashboard is ready.' : 'Welcome back.';
       await loadMemberships();
       await loadPaymentConfig();
       await refreshData();
@@ -936,10 +1001,77 @@
     addBarcodeValue(posBarcode);
   }
 
+  function stopDesktopBarcodeScanner() {
+    if (desktopScanTimer) window.clearTimeout(desktopScanTimer);
+    desktopScanTimer = null;
+    if (desktopScanStream) desktopScanStream.getTracks().forEach(track => track.stop());
+    desktopScanStream = null;
+    if (desktopVideo) desktopVideo.srcObject = null;
+    desktopScannerOpen = false;
+    desktopBarcodeDetector = null;
+  }
+
+  async function scanDesktopBarcodeFrame() {
+    if (!desktopScannerOpen || !desktopVideo || !desktopBarcodeDetector) return;
+    try {
+      if (desktopVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        const codes = await desktopBarcodeDetector.detect(desktopVideo);
+        const scanned = codes.find(item => item.rawValue);
+        if (scanned?.rawValue) {
+          const value = scanned.rawValue;
+          stopDesktopBarcodeScanner();
+          posBarcode = value;
+          addBarcodeValue(value);
+          return;
+        }
+      }
+    } catch (err) {
+      error = 'Unable to read this barcode. Adjust the camera and try again.';
+    }
+    if (desktopScannerOpen) desktopScanTimer = window.setTimeout(scanDesktopBarcodeFrame, 180);
+  }
+
+  async function startDesktopBarcodeScanner() {
+    error = ''; notice = '';
+    if (!navigator.mediaDevices?.getUserMedia) {
+      error = 'Camera access requires HTTPS and a supported desktop browser. Use the barcode input as an alternative.';
+      return;
+    }
+    if (!('BarcodeDetector' in window)) {
+      error = 'This browser does not support built-in barcode detection. Use the latest Chrome or Edge, or enter the barcode manually.';
+      return;
+    }
+    try {
+      const formats = await window.BarcodeDetector.getSupportedFormats();
+      const wanted = ['aztec', 'code_128', 'code_39', 'ean_13', 'ean_8', 'itf', 'pdf417', 'qr_code', 'upc_a', 'upc_e'];
+      const supportedFormats = wanted.filter(format => formats.includes(format));
+      if (!supportedFormats.length) {
+        error = 'This browser cannot read the supported barcode formats. Enter the barcode manually.';
+        return;
+      }
+      desktopBarcodeDetector = new window.BarcodeDetector({ formats: supportedFormats });
+      desktopScanStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      desktopScannerOpen = true;
+      await tick();
+      if (!desktopVideo) throw new Error('Camera preview could not be opened.');
+      desktopVideo.srcObject = desktopScanStream;
+      await desktopVideo.play();
+      scanDesktopBarcodeFrame();
+    } catch (err) {
+      stopDesktopBarcodeScanner();
+      error = err?.name === 'NotAllowedError'
+        ? 'Camera permission was denied. Allow camera access in your browser settings and try again.'
+        : err?.message || 'Unable to open the desktop camera. Check camera permissions and try again.';
+    }
+  }
+
   async function scanProductBarcode() {
     if (!posShift || busy) return;
     if (!Capacitor.isNativePlatform()) {
-      error = 'Camera scanning is available in the Inventra Android app. You can still enter a product SKU here.';
+      await startDesktopBarcodeScanner();
       return;
     }
     busy = true; error = ''; notice = '';
@@ -1197,18 +1329,24 @@
   }
 
   onMount(() => {
+    const resetToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('reset_token');
+    if (resetToken) {
+      token = ''; user = null;
+      localStorage.removeItem('touchin_token'); localStorage.removeItem('touchin_user');
+      resetForm.token = resetToken; authMode = 'reset-confirm';
+    }
     const onlineHandler = () => syncOfflineSales();
     window.addEventListener('online', onlineHandler);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
       loadPlatformAccess().then(loadMemberships).then(loadPaymentConfig).then(refreshData).then(loadStockBatches).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
-    return () => window.removeEventListener('online', onlineHandler);
+    return () => { window.removeEventListener('online', onlineHandler); stopDesktopBarcodeScanner(); };
   });
 </script>
 
 <svelte:head>
-  <title>Inventra — Inventory workspace</title>
+  <title>Inventra — Business Dashboard</title>
   <meta name="description" content="Manage products, stock, branches and sales with Inventra." />
 </svelte:head>
 
@@ -1219,7 +1357,7 @@
       <div class="auth-copy">
         <span class="eyebrow">INVENTORY, IN CONTROL</span>
         <h1>Know your stock.<br /><em>Grow your business.</em></h1>
-        <p>One clear workspace for products, branches, stock movement and sales performance.</p>
+        <p>One clear dashboard for products, branches, stock movement and sales performance.</p>
         <div class="visual-stats">
           <div><strong>01</strong><span>One live stock ledger</span></div>
           <div><strong>∞</strong><span>Room to grow with your team</span></div>
@@ -1230,23 +1368,42 @@
     <section class="auth-panel">
       <div class="auth-card">
         <div class="mobile-brand brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
-        <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : 'GET STARTED'}</span>
-        <h2>{authMode === 'login' ? 'Sign in to Inventra' : 'Create your workspace'}</h2>
-        <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : 'Set up your business account in a few steps.'}</p>
+        <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : authMode === 'register' ? 'GET STARTED' : authMode === 'reset-request' ? 'ACCOUNT RECOVERY' : 'SECURE YOUR ACCOUNT'}</span>
+        <h2>{authMode === 'login' ? 'Sign in to Inventra' : authMode === 'register' ? 'Create your business account' : authMode === 'reset-request' ? 'Reset your password' : 'Choose a new password'}</h2>
+        <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : authMode === 'register' ? 'Set up your business account in a few steps.' : authMode === 'reset-request' ? 'Enter your account email and we will send a secure reset link if it matches an account.' : 'Your reset link is valid for 30 minutes and can only be used once.'}</p>
         {#if error}<div class="alert error">{error}</div>{/if}
-        <form onsubmit={submitAuth} class="form-stack">
-          {#if authMode === 'register'}
-            <label>Business name<input bind:value={authForm.business_name} required maxlength="100" placeholder="e.g. Nabibia Stores" /></label>
-            <label>Your full name<input bind:value={authForm.full_name} required maxlength="100" placeholder="Full name" /></label>
+        {#if notice}<div class="alert success">{notice}</div>{/if}
+        {#if authMode === 'reset-request'}
+          <form onsubmit={requestPasswordReset} class="form-stack">
+            <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
+            <button class="btn primary full" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'} <span>→</span></button>
+          </form>
+          <p class="switch-auth"><button class="text-button" onclick={() => { authMode = 'login'; error = ''; notice = ''; }}>← Back to sign in</button></p>
+        {:else if authMode === 'reset-confirm'}
+          <form onsubmit={confirmPasswordReset} class="form-stack">
+            <label>New password<input type="password" bind:value={resetForm.password} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="At least 10 characters" /></label>
+            <label>Confirm new password<input type="password" bind:value={resetForm.confirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter it again" /></label>
+            <button class="btn primary full" disabled={busy}>{busy ? 'Updating…' : 'Update password'} <span>→</span></button>
+          </form>
+          <p class="switch-auth"><button class="text-button" onclick={() => { authMode = 'login'; resetForm = { token: '', password: '', confirmPassword: '' }; error = ''; }}>← Back to sign in</button></p>
+        {:else}
+          <form onsubmit={submitAuth} class="form-stack">
+            {#if authMode === 'register'}
+              <label>Business name<input bind:value={authForm.business_name} required maxlength="100" placeholder="e.g. Nabibia Stores" /></label>
+              <label>Your full name<input bind:value={authForm.full_name} required maxlength="100" placeholder="Full name" /></label>
+            {/if}
+            <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
+            <label>Password<input type="password" bind:value={authForm.password} required minlength="10" maxlength="128" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
+            {#if authMode === 'register'}
+              <label>Confirm password<input type="password" bind:value={authConfirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter the same password again" /></label>
+            {/if}
+            <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
+          </form>
+          {#if authMode === 'login'}
+            <p class="switch-auth"><button class="text-button" onclick={beginPasswordReset}>Forgot password?</button></p>
           {/if}
-          <label>Email address<input type="email" bind:value={authForm.email} required autocomplete="email" placeholder="you@company.com" /></label>
-          <label>Password<input type="password" bind:value={authForm.password} required minlength="10" maxlength="128" autocomplete={authMode === 'login' ? 'current-password' : 'new-password'} placeholder="At least 10 characters" /></label>
-          {#if authMode === 'register'}
-            <label>Confirm password<input type="password" bind:value={authConfirmPassword} required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Enter the same password again" /></label>
-          {/if}
-          <button class="btn primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create business account'} <span>→</span></button>
-        </form>
-        <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; authForm.password = ''; authConfirmPassword = ''; error = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+          <p class="switch-auth">{authMode === 'login' ? 'New to Inventra?' : 'Already have an account?'} <button class="text-button" onclick={() => { authMode = authMode === 'login' ? 'register' : 'login'; authForm.password = ''; authConfirmPassword = ''; error = ''; notice = ''; }}> {authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+        {/if}
         <p class="security-note"><span>⌑</span> Secure sessions · Your business data stays separate</p>
       </div>
     </section>
@@ -1255,10 +1412,10 @@
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
-      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace-label">BUSINESS DASHBOARD</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
-          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); if (item.id === 'billing') loadBilling(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
         {/each}
         <button class="nav-link signout-nav-link" type="button" onclick={logout} disabled={busy} title="Sign out">
           <span class="nav-icon" aria-hidden="true">↪</span><span class="nav-label">Sign out</span>
@@ -1278,14 +1435,47 @@
 
     <main class="main-area">
       <header class="topbar">
-        <div class="crumb"><span>Workspace</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
-        <div class="top-actions"><span class="live-dot"></span><span>Workspace live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business workspace" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button><button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
+        <div class="crumb"><span>Business Dashboard</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
+        <div class="top-actions"><span class="live-dot"></span><span>Business dashboard live</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button><button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
       </header>
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
         {#if notice}<div class="alert success">{notice}<button onclick={() => notice = ''}>×</button></div>{/if}
         {#if view === 'platform' && isPlatformAdmin}
           <PlatformAdmin apiBase={API_BASE} {token} />
+        {:else if view === 'billing'}
+          <div class="page-heading"><div><span class="eyebrow">INVENTRA SUBSCRIPTION</span><h1>Plans & billing</h1><p>Choose a plan for this business and manage M-Pesa subscription payments.</p></div><button class="btn secondary" onclick={loadBilling}>↻ Refresh</button></div>
+          {#if billingCurrent}
+            <section class="panel"><div class="panel-heading"><div><h3>Current subscription</h3><p>Your selected plan and payment status.</p></div></div>
+              <div class="metric-grid"><article class="metric-card"><span>Plan</span><strong>{billingCurrent.plan || 'Free'}</strong></article><article class="metric-card"><span>Status</span><strong>{billingCurrent.status}</strong></article><article class="metric-card"><span>Monthly amount</span><strong>{money(billingCurrent.amount_kes || 0)}</strong></article></div>
+              {#if billingCurrent.renews_at}<p class="muted">Next renewal: {dateLabel(billingCurrent.renews_at)}</p>{/if}
+            </section>
+          {/if}
+          <section class="panel"><div class="panel-heading"><div><h3>Available plans</h3><p>Starter and Business currently cost KSh 500 per month. Enterprise is quoted separately.</p></div></div>
+            <div class="metric-grid">{#each billingPlans as plan}<article class="metric-card"><span>{plan.name}</span><strong>{plan.slug === 'enterprise' ? 'Custom' : money(plan.monthly_price_kes)}</strong><small>per month · {plan.features}</small>
+              {#if plan.monthly_price_kes > 0 && plan.slug !== 'enterprise'}<button class="btn secondary" type="button" onclick={() => billingPlan = plan.slug}>{billingPlan === plan.slug ? 'Selected' : 'Choose plan'}</button>{:else if plan.slug === 'free'}<small>Free plan</small>{:else}<small>Contact support for a quote.</small>{/if}
+            </article>{/each}</div>
+            <form class="form-stack" onsubmit={startSubscriptionPayment}>
+              <label>Selected paid plan<select bind:value={billingPlan}>{#each billingPlans.filter(plan => plan.monthly_price_kes > 0 && plan.slug !== 'enterprise') as plan}<option value={plan.slug}>{plan.name} · {money(plan.monthly_price_kes)}/month</option>{/each}</select></label>
+              <label>M-Pesa phone number<input bind:value={billingPhone} inputmode="tel" autocomplete="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" required /></label>
+              <button class="btn primary" type="submit" disabled={billingBusy}>{billingBusy ? 'Sending STK prompt…' : 'Pay subscription with M-Pesa'}</button>
+              <small class="muted">Your paid plan activates only after Safaricom confirms the exact amount, phone number and receipt through the secured callback.</small>
+            </form>
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Subscription payment history</h3><p>Latest M-Pesa subscription attempts for this business.</p></div></div>
+            {#if billingPayments.length}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Receipt</th></tr></thead><tbody>{#each billingPayments as payment}<tr><td>{dateLabel(payment.created_at)}</td><td>{payment.plan}</td><td>{money(payment.amount_kes)}</td><td>{payment.status}</td><td>{payment.receipt || '—'}</td></tr>{/each}</tbody></table></div>{:else}<p class="muted">No subscription payments yet.</p>{/if}
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Platform announcements</h3><p>Updates from the Inventra team.</p></div></div>
+            {#if platformAnnouncements.length}{#each platformAnnouncements as item}<article class="platform-announcement-item"><strong>{item.title}</strong><p>{item.body}</p><small>{dateLabel(item.created_at)}</small></article>{/each}{:else}<p class="muted">No current announcements.</p>{/if}
+          </section>
+          <section class="panel"><div class="panel-heading"><div><h3>Contact support</h3><p>Submit an issue to the Inventra support team and track its status.</p></div></div>
+            <form class="form-stack" onsubmit={submitSupportTicket}>
+              <label>Subject<input bind:value={supportForm.subject} maxlength="160" required placeholder="What do you need help with?" /></label>
+              <label>Details<textarea bind:value={supportForm.message} maxlength="5000" rows="4" required placeholder="Describe the issue…"></textarea></label>
+              <button class="btn primary" type="submit" disabled={supportBusy}>{supportBusy ? 'Submitting…' : 'Submit support request'}</button>
+            </form>
+            {#if supportTickets.length}<div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Subject</th><th>Status</th></tr></thead><tbody>{#each supportTickets as ticket}<tr><td>{dateLabel(ticket.created_at)}</td><td>{ticket.subject}</td><td>{ticket.status}</td></tr>{/each}</tbody></table></div>{/if}
+          </section>
         {:else if view === 'overview'}
           <div class="page-heading"><div><span class="eyebrow">BUSINESS SNAPSHOT</span><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {(user?.full_name || 'there').split(' ')[0]}.</h1><p>A clear view of today's activity and your business performance.</p></div><button class="btn secondary" onclick={refreshData} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh overview'}</button></div>
           <section class="metric-grid overview-metrics">
@@ -1800,7 +1990,7 @@
             {/if}
           </section>
         {:else if view === 'activity'}
-          <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business workspace.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
+          <div class="page-heading"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h1>Activity log</h1><p>Review changes made in this business.</p></div><button class="btn secondary" onclick={loadAudit}>↻ Refresh activity</button></div>
           <section class="panel">
             <div class="panel-heading"><div><h3>Recent activity</h3><p>Latest 100 recorded state-changing requests</p></div></div>
             {#if auditEvents.length}
@@ -1821,7 +2011,7 @@
             <article><span>Average sale</span><strong>{money(posTodaySales.length ? posTodayRevenue / posTodaySales.length : 0)}</strong><small>Today's completed transactions</small></article>
           </section>
           <section class="panel pos-history-panel">
-            <div class="panel-heading"><div><h3>POS transaction history</h3><p>Latest recorded transactions across this workspace</p></div><span class="count-badge">{sales.length} loaded</span></div>
+            <div class="panel-heading"><div><h3>POS transaction history</h3><p>Latest recorded transactions across this business</p></div><span class="count-badge">{sales.length} loaded</span></div>
             <input class="history-search" bind:value={posHistorySearch} placeholder="Search receipt number, customer or status…" aria-label="Search cashier sales history" />
             {#if posHistorySales.length}
               <div class="table-wrap"><table><thead><tr><th>Receipt</th><th>Customer</th><th>Date</th><th>Payment</th><th class="right">Total</th><th>Status</th><th>Action</th></tr></thead><tbody>{#each posHistorySales as sale}<tr><td class="strong">#{sale.id}</td><td>{sale.customer || 'Walk-in'}</td><td>{sale.created_at ? new Date(sale.created_at).toLocaleString('en-KE') : '—'}</td><td>{sale.payment_method || sale.payments?.map(payment => payment.method).join(', ') || '—'}</td><td class="right strong">{money(sale.total)}</td><td><span class:muted-status={sale.status === 'voided'} class="status-pill">{sale.status}</span></td><td><button class="text-button" onclick={() => loadReceipt(sale)} disabled={receiptLoadingId === sale.id || sale.status !== 'completed'}>{receiptLoadingId === sale.id ? 'Loading…' : 'Reprint'}</button></td></tr>{/each}</tbody></table></div>
@@ -1852,8 +2042,17 @@
           <section class="metric-grid report-metrics"><article class="metric-card"><div class="metric-top"><span>Revenue</span><span class="metric-icon green">↗</span></div><strong>{money(summary.totals?.revenue)}</strong><small>Completed sales in date range</small></article><article class="metric-card"><div class="metric-top"><span>Gross profit</span><span class="metric-icon violet">◈</span></div><strong>{money(summary.totals?.profit)}</strong><small>Revenue less recorded cost</small></article><article class="metric-card"><div class="metric-top"><span>Orders</span><span class="metric-icon blue">▤</span></div><strong>{summary.totals?.orders || 0}</strong><small>Completed transactions</small></article><article class="metric-card"><div class="metric-top"><span>Average order</span><span class="metric-icon orange">∅</span></div><strong>{money(summary.totals?.avg_order_value)}</strong><small>Average transaction value</small></article></section>
           <section class="content-grid"><article class="panel"><div class="panel-heading"><div><h3>Top products</h3><p>Ranked by revenue</p></div></div>{#if topProducts.length}<div class="rank-list">{#each topProducts as item, i}<div class="rank-item"><span class="rank-number">{String(i+1).padStart(2,'0')}</span><div class="rank-copy"><strong>{item.name}</strong><small>{item.units_sold} units · {item.sku}</small></div><b>{money(item.revenue)}</b></div>{/each}</div>{:else}<div class="empty-state small"><strong>No sales data yet</strong><p>Top products appear after sales are recorded.</p></div>{/if}</article><article class="panel"><div class="panel-heading"><div><h3>Low-stock report</h3><p>Replenishment suggestions</p></div></div>{#if lowStock.length}<div class="attention-list">{#each lowStock as item}<div class="attention-item"><span class="product-avatar">{item.product?.slice(0,1) || 'P'}</span><div class="attention-copy"><strong>{item.product}</strong><small>{item.branch} · Suggested +{item.suggested_reorder}</small></div><span class="quantity-warning">{item.quantity} left</span></div>{/each}</div>{:else}<div class="healthy-state"><span>✓</span><strong>Stock is healthy</strong><p>No reorder alerts at this time.</p></div>{/if}</article></section>
         {/if}
-        {#if loading}<div class="loading-line"><span></span>Updating workspace data…</div>{/if}
-        <footer class="page-footer"><span>Inventra · Inventory workspace</span><span>Built by <strong>Nexora Systems</strong></span></footer>
+        {#if desktopScannerOpen}
+          <div class="scanner-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) stopDesktopBarcodeScanner(); }}>
+            <section class="scanner-dialog" role="dialog" aria-modal="true" aria-labelledby="desktop-scanner-title">
+              <div class="panel-heading"><div><h3 id="desktop-scanner-title">Scan product barcode</h3><p>Point your desktop camera at the product barcode.</p></div><button class="btn secondary" type="button" onclick={stopDesktopBarcodeScanner}>Close</button></div>
+              <video bind:this={desktopVideo} class="scanner-video" autoplay playsinline muted></video>
+              <p class="scanner-hint">Keep the barcode inside the camera view. Scanning will add the matching product to your cart.</p>
+            </section>
+          </div>
+        {/if}
+        {#if loading}<div class="loading-line"><span></span>Updating business data…</div>{/if}
+        <footer class="page-footer"><span>Inventra · Business Dashboard</span><span>Developed by <strong>Nabibia Systems</strong></span></footer>
       </div>
     </main>
   </div>

@@ -153,7 +153,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var passwordHash, fullName string
 	var active int
 	err := s.db.QueryRow(`SELECT id,password_hash,full_name,is_active FROM users WHERE email=?`,in.Email).Scan(&userID,&passwordHash,&fullName,&active)
-	if err != nil || active != 1 || !verifyPassword(passwordHash,in.Password) { return errf(http.StatusUnauthorized,"invalid email or password") }
+	if err != nil || active != 1 || !verifyPassword(passwordHash,in.Password) { _ = s.recordFailedLogin(in.Email, r.RemoteAddr); return errf(http.StatusUnauthorized,"invalid email or password") }
 	var identity authIdentity
 	if in.TenantID > 0 {
 		err = s.db.QueryRow(`SELECT m.tenant_id,m.role FROM memberships m WHERE m.user_id=? AND m.tenant_id=?`,userID,in.TenantID).Scan(&identity.TenantID,&identity.Role)
@@ -180,6 +180,12 @@ func (s *Server) identityFromRequest(r *http.Request) (*authIdentity, error) {
 		WHERE se.token_hash=? AND se.expires_at>? AND u.is_active=1`,tokenHash(token),ts(time.Now().UTC())).Scan(
 		&identity.UserID,&identity.TenantID,&identity.Email,&identity.FullName,&identity.Role)
 	if err != nil { return nil, errf(http.StatusUnauthorized,"invalid or expired session") }
+	if !platformAdminEmailAllowed(identity.Email) {
+		var tenantStatus string
+		statusErr := s.db.QueryRow(`SELECT status FROM platform_tenant_status WHERE tenant_id=?`, identity.TenantID).Scan(&tenantStatus)
+		if statusErr == nil && tenantStatus == "suspended" { return nil, errf(http.StatusForbidden, "this business workspace is suspended; contact Inventra support") }
+		if statusErr != nil && statusErr != sql.ErrNoRows { return nil, statusErr }
+	}
 	return &identity,nil
 }
 

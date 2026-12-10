@@ -145,6 +145,11 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensurePasswordResetSchema(&database{DB: db, dialect: "sqlite"}); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureCommercialSchema(&database{DB: db, dialect: "sqlite"}); err != nil { db.Close(); return nil, err }
 	return db, nil
 }
 
@@ -170,6 +175,8 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/register", wrap(s.register))
 	mux.HandleFunc("POST /auth/login", wrap(s.login))
+	mux.HandleFunc("POST /auth/password-reset/request", wrap(s.requestPasswordReset))
+	mux.HandleFunc("POST /auth/password-reset/confirm", wrap(s.resetPassword))
 	mux.HandleFunc("GET /auth/me", wrap(s.me))
 	mux.HandleFunc("POST /auth/logout", wrap(s.logout))
 	mux.HandleFunc("GET /auth/sessions", wrap(s.listSessions))
@@ -177,10 +184,28 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /auth/memberships", wrap(s.listMemberships))
 	mux.HandleFunc("POST /auth/switch", wrap(s.switchMembership))
 	mux.HandleFunc("GET /platform/me", s.requirePlatformAdmin(wrap(s.platformAdminMe)))
+	mux.HandleFunc("GET /platform/runtime", s.requirePlatformAdmin(wrap(s.platformAdminRuntime)))
 	mux.HandleFunc("GET /platform/overview", s.requirePlatformAdmin(wrap(s.platformAdminOverview)))
 	mux.HandleFunc("GET /platform/businesses", s.requirePlatformAdmin(wrap(s.platformAdminBusinesses)))
 	mux.HandleFunc("GET /platform/users", s.requirePlatformAdmin(wrap(s.platformAdminUsers)))
 	mux.HandleFunc("PATCH /platform/users/{userID}/status", s.requirePlatformAdmin(wrap(s.platformAdminSetUserStatus)))
+	mux.HandleFunc("GET /platform/plans", s.requirePlatformAdmin(wrap(s.platformPlans)))
+	mux.HandleFunc("PATCH /platform/plans/{slug}", s.requirePlatformAdmin(wrap(s.updatePlatformPlan)))
+	mux.HandleFunc("GET /platform/subscriptions", s.requirePlatformAdmin(wrap(s.platformSubscriptions)))
+	mux.HandleFunc("GET /platform/security/events", s.requirePlatformAdmin(wrap(s.platformSecurityEvents)))
+	mux.HandleFunc("PATCH /platform/businesses/{tenantID}/status", s.requirePlatformAdmin(wrap(s.platformSetBusinessStatus)))
+	mux.HandleFunc("GET /platform/announcements", s.requirePlatformAdmin(wrap(s.platformAnnouncements)))
+	mux.HandleFunc("POST /platform/announcements", s.requirePlatformAdmin(wrap(s.createAnnouncement)))
+	mux.HandleFunc("GET /platform/support/tickets", s.requirePlatformAdmin(wrap(s.platformSupportTickets)))
+	mux.HandleFunc("PATCH /platform/support/tickets/{ticketID}", s.requirePlatformAdmin(wrap(s.updateSupportTicket)))
+	mux.HandleFunc("GET /billing/plans", wrap(s.billingPlans))
+	mux.HandleFunc("GET /billing/subscription", wrap(s.billingSubscription))
+	mux.HandleFunc("POST /billing/subscription", wrap(s.changeBillingPlan))
+	mux.HandleFunc("POST /billing/subscription/mpesa", wrap(s.startSubscriptionMpesa))
+	mux.HandleFunc("GET /billing/subscription/payments", wrap(s.subscriptionPaymentHistory))
+	mux.HandleFunc("GET /announcements", wrap(s.publishedAnnouncements))
+	mux.HandleFunc("GET /support/tickets", wrap(s.supportTickets))
+	mux.HandleFunc("POST /support/tickets", wrap(s.createSupportTicket))
 	mux.HandleFunc("GET /audit", s.requireRoles(wrap(s.listAuditEvents), "owner", "manager"))
 	mux.HandleFunc("GET /team/members", s.requireRoles(wrap(s.listTeamMembers), "owner"))
 	mux.HandleFunc("POST /team/members", s.requireRoles(wrap(s.addTeamMember), "owner"))
@@ -355,7 +380,7 @@ func (s *Server) corsMW(next http.Handler) http.Handler {
 
 func (s *Server) authMW(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || strings.HasPrefix(r.URL.Path, "/auth/") ||
+		if r.URL.Path == "/health" || r.URL.Path == "/billing/plans" || strings.HasPrefix(r.URL.Path, "/auth/") ||
 			strings.HasPrefix(r.URL.Path, "/payments/mpesa/callback/") || r.URL.Path == "/payments/stripe/webhook" {
 			next.ServeHTTP(w, r)
 			return
@@ -365,8 +390,27 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 		if strings.HasPrefix(header, "Bearer ") {
 			identity, err := s.identityFromRequest(r)
 			if err != nil {
-				_ = writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired session"})
+				status := http.StatusUnauthorized
+				message := "invalid or expired session"
+				var apiErr *apiError
+				if errors.As(err, &apiErr) {
+					status = apiErr.Status
+					message = apiErr.Msg
+				}
+				_ = writeJSON(w, status, map[string]string{"error": message})
 				return
+			}
+			if !platformAdminEmailAllowed(identity.Email) {
+				state, lifecycleErr := s.refreshSubscriptionLifecycle(identity.TenantID, time.Now().UTC())
+				if lifecycleErr != nil {
+					log.Printf("subscription lifecycle check failed for tenant %d: %v", identity.TenantID, lifecycleErr)
+					_ = writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not verify subscription status"})
+					return
+				}
+				if state.Status == "expired" && !subscriptionPathAllowedDuringExpiry(r.URL.Path) {
+					subscriptionExpiredResponse(w, state)
+					return
+				}
 			}
 			ctx := context.WithValue(r.Context(), requestIdentityKey{}, *identity)
 			next.ServeHTTP(w, r.WithContext(ctx))

@@ -71,10 +71,15 @@ The API listens on `http://localhost:8080` by default.
 | `DATABASE_URL` | empty | Optional PostgreSQL connection URL; when set, PostgreSQL replaces SQLite |
 | `DB_PATH` | `inventory.db` | SQLite database path when `DATABASE_URL` is empty |
 | `API_KEY` | empty | Legacy credential for the default tenant; bearer sessions authenticate tenant-scoped business requests |
+| `PLATFORM_ADMIN_EMAILS` | empty | Comma-separated existing Inventra login emails allowed to access the developer console; configure only on the API service |
 | `CORS_ORIGINS` | empty | Comma-separated exact frontend origins allowed to call the API |
 | `APP_ENV` | empty | Set to `production` to require an API key of at least 32 characters at startup |
 
 For local use, keep the database file outside source control. For a container, mount a persistent volume at `/data`.
+
+### Developer console access
+
+The **Platform admin** area is available only to accounts whose exact login email is listed in the API service's `PLATFORM_ADMIN_EMAILS` environment variable. Set one or more existing account emails as a comma-separated list in Render (for example, `developer@example.com`). Sign in to Inventra with that account; the Platform admin navigation item appears after the API confirms the allowlist. This setting is server-side and must never be replaced with a client-side role or browser flag. The developer console reports safe readiness indicators only; secret values remain in Render and provider dashboards.
 
 ## Run with Docker Compose
 
@@ -178,3 +183,15 @@ See [OPERATIONS.md](OPERATIONS.md) for the scheduled encrypted PostgreSQL backup
 ## Quality checks
 
 GitHub Actions runs race-enabled tests and a compile check on pushes and pull requests. HTTP responses include baseline security headers.
+
+### Optional password recovery email configuration
+
+The forgot-password flow sends a single-use link that expires after 30 minutes. Configure these values on the **staging API service** before testing email delivery; keep credentials in Render environment settings, never in Git or the frontend.
+
+| Variable | Purpose |
+|---|---|
+| `RESEND_API_KEY` | Resend API key with permission to send email |
+| `RESEND_FROM` | Sender address on a domain verified in Resend, e.g. `Inventra <no-reply@example.com>` |
+| `RESET_PASSWORD_URL` | Public dashboard origin, e.g. `https://inventra-staging-dashboard.onrender.com/` |
+
+Email is sent through the Resend HTTPS API (port 443), avoiding SMTP port restrictions on hosting platforms. The reset token is carried in the URL fragment, stored server-side only as a SHA-256 hash, and can be consumed once. Successful resets revoke all active sessions. Reset request responses do not disclose whether an email belongs to an account.
