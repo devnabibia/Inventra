@@ -840,3 +840,71 @@ td.strong {
 @media(max-width:1050px){.platform-provider-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.platform-system-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.platform-health-stats{grid-template-columns:1fr}.platform-provider-links{grid-template-columns:1fr}}
+
+
+/* Odoo-inspired visual refresh: Inventra keeps its own brand and workflows. */
+:root{
+  --ink:#252b36;--muted:#747b87;--line:#e5e7eb;--paper:#fff;
+  --blue:#6750a4;--blue-dark:#513b8b;--shadow:0 2px 8px rgba(31,41,55,.045);
+  --inventra-accent:#6750a4;
+}
+body{background:#f7f7f8;color:#252b36}
+.sidebar{width:258px;padding:22px 14px 16px;background:#fff;border-right:1px solid #e6e7ea}
+.sidebar-brand{padding:0 10px 25px}
+.brand-mark{border-radius:8px;background:#6750a4;box-shadow:none}
+.brand-accent{color:#6750a4}
+.workspace-label{padding:10px 12px 11px;color:#8b9099;letter-spacing:1.1px}
+.sidebar nav{gap:3px}
+.nav-link{height:40px;border-radius:6px;gap:12px;padding:0 12px;color:#59616d;font-size:13px;font-weight:600}
+.nav-link:hover{background:#f3f1f7;color:#4f3b7d}
+.nav-link.active{background:#eeeaf5;color:#5c438d;box-shadow:inset 3px 0 #6750a4}
+.nav-icon{width:19px;font-size:16px}
+.main-area{margin-left:258px}
+.topbar{height:62px;padding:0 30px;background:#fff;border-bottom:1px solid #e6e7ea}
+.crumb{font-size:12px;color:#858b95}
+.crumb strong{color:#333a46}
+.top-actions{font-size:11px}
+.icon-button{border-radius:6px}
+.page-content{max-width:1500px;padding:28px 30px 22px}
+.page-heading{margin-bottom:21px}
+.page-heading h1{font-size:27px;letter-spacing:-.65px;color:#292f3a}
+.page-heading p{color:#777f8c}
+.metric-grid{gap:12px}
+.metric-card,.panel{border:1px solid #e7e8eb;border-radius:7px;box-shadow:0 1px 3px rgba(20,25,35,.035)}
+.metric-card{min-height:118px;padding:17px 18px}
+.metric-card>strong{font-size:24px;letter-spacing:-.4px}
+.panel{padding:18px}
+.panel-heading h3{font-size:14px;color:#303744}
+.panel-heading p{font-size:11px}
+th{padding:11px 10px;background:#fafafa;color:#777f8b;font-size:10px;letter-spacing:.45px}
+td{padding:12px 10px;color:#596270;font-size:12px}
+tbody tr:hover{background:#faf9fc}
+input,select,textarea{border-radius:6px;border-color:#dfe1e5;background:#fff}
+input:focus,select:focus,textarea:focus{border-color:#8d79b7;box-shadow:0 0 0 3px #6750a414}
+.btn{border-radius:6px;gap:10px}
+.btn.primary{background:#6750a4;box-shadow:none}
+.btn.primary:hover{background:#513b8b}
+.btn.secondary{border-color:#dfe1e5}
+.quick-actions>button,.pos-product{border-radius:7px}
+.status-pill{border-radius:5px}
+.help-card{border-radius:7px;background:#faf9fc;border-color:#ebe7f1}
+.help-icon{border-radius:6px;background:#eeeaf5;color:#6750a4}
+.avatar{border-radius:7px;background:#eeeaf5;color:#6750a4}
+.signout-button{border-radius:6px}
+.workspace-switch{border-radius:6px}
+.alert{border-radius:6px}
+@media(max-width:1180px){
+ .sidebar{width:225px}.main-area{margin-left:225px}
+ .page-content{padding:24px 22px}
+}
+@media(max-width:900px){
+ .sidebar{width:68px;padding:20px 9px}
+ .main-area{margin-left:68px}
+}
+@media(max-width:620px){
+ .sidebar{inset:auto 0 0;width:auto;height:62px;padding:6px 8px}
+ .main-area{margin-left:0}
+ .topbar{height:55px;padding:0 14px}
+ .page-content{padding:20px 13px}
+ .metric-card,.panel{border-radius:7px}
+}
