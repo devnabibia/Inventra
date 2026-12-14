@@ -268,7 +268,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /payments/stripe/webhook", wrap(s.stripeWebhook))
 	mux.HandleFunc("GET /payments/{id}", wrap(s.getPaymentIntent))
 
-	mux.HandleFunc("GET /sales/by-idempotency/{key}", wrap(s.getSaleByIdempotencyKey))
+	mux.HandleFunc("GET /pos/idempotency/{key}", wrap(s.getSaleByIdempotencyKey))
 	mux.HandleFunc("POST /sales", wrap(s.createSale))
 	mux.HandleFunc("GET /sales", wrap(s.listSales))
 	mux.HandleFunc("GET /sales/{id}", wrap(s.getSaleH))
