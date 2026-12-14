@@ -10,3 +10,7 @@ CREATE TABLE IF NOT EXISTS tenant_tax_settings (
   updated_at TEXT NOT NULL
 );
 ALTER TABLE tenant_tax_settings ENABLE ROW LEVEL SECURITY;
+
+-- Existing sales predate the adjustment columns; preserve their recorded gross total.
+UPDATE sales SET subtotal_cents = total_cents
+WHERE subtotal_cents = 0 AND discount_cents = 0 AND tax_cents = 0 AND total_cents > 0;
