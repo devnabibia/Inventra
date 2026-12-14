@@ -70,6 +70,12 @@ func TestTenantTaxPolicyAppliesToPOSCheckoutAndIsIdempotent(t *testing.T) {
 	if err := json.Unmarshal(retryResponse.Body.Bytes(), &retried); err != nil { t.Fatal(err) }
 	if retried.ID != sale.ID { t.Fatalf("retry created a second sale: original=%d retry=%d", sale.ID, retried.ID) }
 
+    reconciled := authRequest(t, handler, http.MethodGet, "/sales/by-idempotency/pos-tax-checkout-001", nil, account.Token)
+    if reconciled.Code != http.StatusOK { t.Fatalf("idempotency reconciliation: %d %s", reconciled.Code, reconciled.Body.String()) }
+    var reconciledSale Sale
+    if err := json.Unmarshal(reconciled.Body.Bytes(), &reconciledSale); err != nil { t.Fatal(err) }
+    if reconciledSale.ID != sale.ID { t.Fatalf("reconciliation returned sale %d, want %d", reconciledSale.ID, sale.ID) }
+
 	body["discount_cents"] = 300
 	changedBody, _ := json.Marshal(body)
 	conflict := httptest.NewRequest(http.MethodPost, "/sales", bytes.NewReader(changedBody))
