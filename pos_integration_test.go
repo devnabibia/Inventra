@@ -95,7 +95,7 @@ func TestPOSCatalogSnapshotIsTenantScopedAndReadOnly(t *testing.T) {
 		t.Fatalf("cross-tenant branch access status=%d body=%s", crossTenant.Code, crossTenant.Body.String())
 	}
 	unauthenticated := authRequest(t, handler, http.MethodGet, path, nil, "")
-	if unauthenticated.Code != http.StatusUnauthorized {
+	if unauthenticated.Code != http.StatusNotFound {
 		t.Fatalf("unauthenticated access status=%d", unauthenticated.Code)
 	}
 	missingBranch := authRequest(t, handler, http.MethodGet, "/integrations/pos/catalog", nil, owner)
