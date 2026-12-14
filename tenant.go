@@ -221,6 +221,7 @@ func ensureTenantFoundation(db *sql.DB) error {
 	if !hasSubtotal { if _, err := db.Exec("ALTER TABLE sales ADD COLUMN subtotal_cents INTEGER NOT NULL DEFAULT 0 CHECK(subtotal_cents >= 0)"); err != nil { return fmt.Errorf("add sales subtotal: %w", err) } }
 	if !hasDiscount { if _, err := db.Exec("ALTER TABLE sales ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0 CHECK(discount_cents >= 0)"); err != nil { return fmt.Errorf("add sales discount: %w", err) } }
 	if !hasTax { if _, err := db.Exec("ALTER TABLE sales ADD COLUMN tax_cents INTEGER NOT NULL DEFAULT 0 CHECK(tax_cents >= 0)"); err != nil { return fmt.Errorf("add sales tax: %w", err) } }
+	if _, err := db.Exec("UPDATE sales SET subtotal_cents = total_cents WHERE subtotal_cents = 0 AND discount_cents = 0 AND tax_cents = 0 AND total_cents > 0"); err != nil { return fmt.Errorf("backfill historical sale subtotals: %w", err) }
 
 	// Add the request fingerprint to existing POS idempotency records. An
 	// empty fingerprint is retained for legacy keys created before this upgrade.
