@@ -148,7 +148,7 @@
 
   const nav = [
     { id: 'overview', label: 'Overview', icon: '◫' },
-    { id: 'pos', label: 'Rust POS', icon: '▣' },
+    { id: 'pos', label: 'Point of Sale', icon: '▣' },
     { id: 'products', label: 'Products', icon: '▦' },
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
