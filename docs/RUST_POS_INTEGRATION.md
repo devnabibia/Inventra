@@ -40,11 +40,14 @@ Inventra validates active products and branch membership, checks and deducts sto
 
 ## Important current limitation: discounts and tax
 
-The current `POST /sales` implementation calculates the sale total from Inventra's stored product prices. It does not accept a POS-supplied discount or tax breakdown. Payments must add up exactly to that server-calculated total.
+Inventra now supports a server-owned adjustment contract for POS sales:
 
-Therefore, the Rust POS must not submit checkouts that apply its own discount or tax calculation until Inventra gains a server-side adjustment contract that persists subtotal, discount, tax, and final total and validates the policy. Do not work around this by changing product prices, trusting a client-supplied total, splitting a sale, or silently dropping the adjustment.
+- Configure the tenant tax rate through `PATCH /settings/tax` with `{"tax_rate_bps":1600}` (16%). Only owners and managers may change it. `GET /settings/tax` reads the current policy. A tenant with no setting uses 0 bps until configured.
+- Submit an optional integer `discount_cents` with `POST /sales`. Inventra rejects negative discounts and discounts greater than the authoritative subtotal.
+- Inventra calculates subtotal from stored product prices, applies the discount, then calculates tax from the tenant's configured rate using integer-cent half-up rounding. It persists `subtotal`, `discount`, `tax`, and `total` on the sale.
+- The POS must not send a tax rate or final total. Payment lines must add up exactly to Inventra's calculated total.
 
-Until that contract is implemented and tested, enable catalog/stock sync only and keep remote checkout disabled for baskets whose totals differ from Inventra's current calculation.
+The Rust POS should calculate a preview for the cashier, but the Inventra response is authoritative. Do not work around this by changing product prices, trusting a client-supplied total, splitting a sale, or silently dropping an adjustment. Remote checkout remains disabled until the Rust client submits `discount_cents`, maps payments correctly, and passes retry/timeout and integration tests.
 
 ## Voids, returns, and stock authority
 
