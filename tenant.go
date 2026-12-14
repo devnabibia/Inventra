@@ -45,6 +45,11 @@ func ensureTenantFoundation(db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS tenant_tax_settings (
+			tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+			tax_rate_bps INTEGER NOT NULL DEFAULT 0 CHECK (tax_rate_bps >= 0 AND tax_rate_bps <= 100000),
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE TABLE IF NOT EXISTS payment_intents (
 			id TEXT PRIMARY KEY,
 			tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
