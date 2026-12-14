@@ -297,6 +297,24 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, status, sale)
 }
 
+
+func (s *Server) getSaleByIdempotencyKey(w http.ResponseWriter, r *http.Request) error {
+    key := strings.TrimSpace(r.PathValue("key"))
+    if key == "" || len(key) > 128 {
+        return errf(http.StatusUnprocessableEntity, "idempotency key must be between 1 and 128 characters")
+    }
+    var saleID int64
+    err := s.db.QueryRow(`SELECT sale_id FROM sale_idempotency WHERE tenant_id = ? AND idempotency_key = ?`,
+        tenantIDFromRequest(r), key).Scan(&saleID)
+    if errors.Is(err, sql.ErrNoRows) {
+        return errf(http.StatusNotFound, "no sale found for this idempotency key")
+    }
+    if err != nil { return err }
+    sale, err := getSale(s.db, saleID, tenantIDFromRequest(r))
+    if err != nil { return err }
+    return writeJSON(w, http.StatusOK, sale)
+}
+
 func (s *Server) listSales(w http.ResponseWriter, r *http.Request) error {
 	p := newParams(r)
 	branchID := p.id("branch_id")
