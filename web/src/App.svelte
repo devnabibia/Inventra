@@ -7,6 +7,7 @@
   import { queueSale, queuedSales, updateQueuedSale, removeQueuedSale, saveSnapshot, loadSnapshot } from './offline-queue.js';
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+  const POS_APP_URL = (import.meta.env.VITE_POS_APP_URL || 'https://point-of-sale-ji8k.onrender.com').replace(/\/$/, '');
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
   const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   // Business-day calculations must use the device's local calendar, not UTC.
@@ -145,7 +146,7 @@
 
   const nav = [
     { id: 'overview', label: 'Overview', icon: '◫' },
-    { id: 'pos', label: 'Point of Sale', icon: '▣' },
+    { id: 'pos', label: 'Rust POS', icon: '▣' },
     { id: 'products', label: 'Products', icon: '▦' },
     { id: 'branches', label: 'Branches', icon: '⌂' },
     { id: 'stock', label: 'Stock control', icon: '⇄' },
@@ -1556,87 +1557,20 @@
             {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
           </section>
         {:else if view === 'pos'}
-          <div class="page-heading pos-page-heading"><div><span class="eyebrow">CHECKOUT</span><h1>Point of Sale</h1><p>Search for a product, add it to the cart and take payment.</p></div><span class:pos-ready={!!posShift} class="status-pill">{posShift ? 'Ready to sell' : 'Open shift to start'}</span></div>
-          {#if !posShift}
-            <section class="panel pos-shift-start">
-              <div><strong>Start selling</strong><p>Choose your branch and enter the cash float for this shift.</p></div>
-              <form class="shift-form" onsubmit={startCashierShift}>
-                <label>Branch<select bind:value={posBranchId} required><option value="">Choose branch</option>{#each branches as branch}<option value={branch.id}>{branch.name}</option>{/each}</select></label>
-                <label>Opening cash (KES)<input type="number" min="0" step="0.01" bind:value={shiftFloat} required /></label>
-                <button class="btn primary" disabled={busy || !branches.length}>Open shift</button>
-              </form>
-            </section>
-          {:else}
-            <div class="pos-active-shift"><span><i class="live-dot"></i> Selling at <strong>{branches.find(branch => Number(branch.id) === Number(posShift.branch_id))?.name || 'Selected branch'}</strong></span><button class="text-button" onclick={() => view = 'reports'}>Shift summary & close →</button></div>
-          {/if}
-          <section class="pos-layout">
-            <article class="panel pos-catalogue">
-              <div class="panel-heading"><div><h3>Products</h3><p>Select a product to add it to the cart.</p></div><span class="count-badge">{products.length} items</span></div>
-              <form class="barcode-form" onsubmit={addBarcodeProduct}><input bind:value={posBarcode} placeholder="Scan barcode or enter product SKU…" aria-label="Barcode or SKU" /><button class="btn secondary" disabled={!posShift}>Add item</button><button type="button" class="btn secondary" onclick={scanProductBarcode} disabled={!posShift || busy}>⌗ Scan barcode</button></form>
-              <div class="pos-filters"><input bind:value={posSearch} placeholder="Search products by name or SKU…" aria-label="Search products" /><select bind:value={posCategory} aria-label="Filter by category"><option value="all">All categories</option>{#each posCategories as category}<option value={category}>{category}</option>{/each}</select></div>
-              <div class="pos-results-count">Showing {filteredPosProducts.length} of {products.length} products</div>
-              <div class="pos-products">
-                {#each filteredPosProducts as product}
-                  <button class="pos-product" onclick={() => addToCart(product)} disabled={!posShift || availableFor(product.id) <= 0}>
-                    <span class="pos-product-icon">{product.name.slice(0,1).toUpperCase()}</span><strong>{product.name}</strong><small>{product.sku}</small><b>{money(product.unit_price)}</b><em>{availableFor(product.id)} available</em>
-                  </button>
-                {/each}
-                {#if !filteredPosProducts.length}<div class="empty-state small"><strong>No matching products</strong><p>Try another product name, SKU or category.</p></div>{/if}
-              </div>
-            </article>
-            <article class="panel pos-checkout">
-              <div class="panel-heading"><div><h3>Cart</h3><p>{posCart.reduce((sum, line) => sum + line.quantity, 0)} items</p></div><button class="text-button danger-text" onclick={() => { posCart = []; cashReceived = ''; }} disabled={!posCart.length}>Clear cart</button></div>
-              <details class="pos-optional-customer">
-                <summary>Add customer (optional)</summary>
-                <label class="pos-customer">Customer<select bind:value={posCustomerId}><option value="">Walk-in customer</option>{#each customers.filter(item => item.is_active) as customer}<option value={customer.id}>{customer.name} · {customer.phone || customer.email || 'Customer'}</option>{/each}</select></label>
-              </details>
-              {#if posCart.length}
-                <div class="cart-lines">
-                  {#each posCart as line}
-                    <div class="cart-line"><div><strong>{line.name}</strong><small>{line.sku} · {money(line.unit_price)} each</small></div><div class="quantity-control"><button type="button" aria-label={`Decrease ${line.name} quantity`} onclick={() => updateCartQuantity(line.product_id, line.quantity - 1)} disabled={busy}>−</button><input aria-label={`Quantity for ${line.name}`} type="number" min="1" max={availableFor(line.product_id)} value={line.quantity} onchange={event => updateCartQuantity(line.product_id, event.currentTarget.value)} /><button type="button" aria-label={`Increase ${line.name} quantity`} onclick={() => updateCartQuantity(line.product_id, line.quantity + 1)} disabled={busy || line.quantity >= availableFor(line.product_id)}>＋</button></div><b>{money(line.unit_price * line.quantity)}</b><button class="text-button danger-text" aria-label="Remove item" onclick={() => { posCart = posCart.filter(item => item.product_id !== line.product_id); if (!posCart.length) cashReceived = ''; }}>×</button></div>
-                  {/each}
-                </div>
-              {:else}
-                <div class="empty-state small"><span>▣</span><strong>Your cart is empty</strong><p>Select products or scan a barcode to begin.</p></div>
-              {/if}
-              <div class="pos-total"><span>Order total</span><strong>{money(posTotal)}</strong></div>
-              <form class="payment-form simple-payment" onsubmit={checkoutPOS}>
-                <div class="payment-heading"><strong>Payment</strong><strong>{money(posTotal)}</strong></div>
-                <label>Payment method
-                  <select value={posPayments[0]?.method || 'cash'} onchange={event => { posPayments = [{ method: event.currentTarget.value, amount: '', reference: '', intentId: '', status: '' }]; cashReceived = ''; }}>
-                    <option value="cash">Cash</option>
-                    <option value="mpesa" disabled={!paymentConfig.mpesa_available}>M-Pesa{paymentConfig.mpesa_available ? '' : ' (not configured)'}</option>
-                  </select>
-                </label>
-                {#if posPayments[0]?.method === 'mpesa'}
-                  <label>Customer phone number<input type="tel" bind:value={mpesaPhone} placeholder="07XXXXXXXX" autocomplete="tel" required /></label>
-                  <div class="payment-provider-actions"><button type="button" class="btn secondary" onclick={() => startMpesaPayment(0)} disabled={busy || !posCart.length || posPayments[0]?.status === 'pending'}>Send M-Pesa prompt</button>
-                    {#if posPayments[0]?.intentId}<button type="button" class="btn secondary" onclick={() => checkProviderPayment(0)} disabled={busy}>Check status</button><span class="status-pill">{posPayments[0].status}</span>{/if}</div>
-                {:else if posPayments[0]?.method === 'card'}
-                  <div class="payment-provider-actions"><button type="button" class="btn secondary" onclick={() => startCardPayment(0)} disabled={busy || !posCart.length || posPayments[0]?.status === 'pending'}>Start card payment</button>
-                    {#if posPayments[0]?.intentId}<button type="button" class="btn secondary" onclick={() => checkProviderPayment(0)} disabled={busy}>Check status</button><span class="status-pill">{posPayments[0].status}</span>{/if}</div>
-                {:else}
-                  <label>Cash received (KES)<input type="number" min={posTotal.toFixed(2)} step="0.01" bind:value={cashReceived} placeholder={posTotal.toFixed(2)} required disabled={!posCart.length} /></label>
-                  <div class="cash-change"><span>Change</span><strong>{money(Math.max(0, Number(cashReceived || 0) - posTotal))}</strong></div>
-                {/if}
-                <button class="btn primary full" disabled={busy || !posShift || !posCart.length || (posPayments[0]?.method === 'cash' && (!cashReceived || Number(cashReceived) + 0.0001 < posTotal)) || (posPayments[0]?.method !== 'cash' && posPayments[0]?.status !== 'paid')}>Complete sale · {money(posTotal)} <span>→</span></button>
-              </form>
-            </article>
+          <div class="page-heading pos-page-heading">
+            <div><span class="eyebrow">CONNECTED CASHIER</span><h1>Rust POS</h1><p>Run checkout through the Rust point-of-sale application. Inventra remains your source of truth for products, stock and sales.</p></div>
+            <a class="btn secondary" href={POS_APP_URL} target="_blank" rel="noopener noreferrer">Open POS in new tab ↗</a>
+          </div>
+          <section class="panel" style="padding:0;overflow:hidden">
+            <iframe
+              title="Inventra Rust Point of Sale"
+              src={POS_APP_URL}
+              class="rust-pos-frame"
+              allow="camera"
+              referrerpolicy="strict-origin-when-cross-origin"
+            ></iframe>
           </section>
-          {#if lastReceipt}
-            <section class="panel receipt-panel" id="pos-receipt">
-              <div class="receipt-brand"><strong>{user?.business_name || 'INVENTRA'}</strong><span>SALES RECEIPT</span></div>
-              <div class="receipt-head"><div><span class="eyebrow">RECEIPT #{lastReceipt.id}</span><h3>Sale #{lastReceipt.id}</h3><p>{lastReceipt.created_at ? new Date(lastReceipt.created_at).toLocaleString('en-KE') : 'Just now'}</p><p>{branches.find(branch => Number(branch.id) === Number(lastReceipt.branch_id || posBranchId))?.name || 'Business branch'} · {lastReceipt.customer || 'Walk-in customer'}</p><p>Served by {user?.full_name || user?.email || 'Cashier'}</p></div><div class="receipt-actions"><button class="btn secondary" onclick={printReceipt}>Print receipt</button><button class="btn secondary" onclick={shareReceipt}>Share receipt</button></div></div>
-              <div class="receipt-columns"><span>Item</span><span>Qty</span><span>Unit</span><span>Total</span></div>
-              {#each lastReceipt.receiptLines as line}<div class="receipt-item"><span>{line.name}<small>{line.sku || ''}</small></span><span>{line.quantity}</span><span>{money(line.unit_price)}</span><strong>{money(line.unit_price * line.quantity)}</strong></div>{/each}
-              <div class="receipt-total"><span>Total paid</span><strong>{money(lastReceipt.total)}</strong></div>
-              {#if lastReceipt.cashReceived > 0}
-                {#if lastReceipt.historical}<div class="receipt-line"><span>Cash payment recorded</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>Not recorded</strong></div>{:else}<div class="receipt-line"><span>Cash received</span><strong>{money(lastReceipt.cashReceived)}</strong></div><div class="receipt-line"><span>Change due</span><strong>{money(lastReceipt.changeDue)}</strong></div>{/if}
-              {/if}
-              <p class="payment-hint">Payment: {lastReceipt.payments?.map(payment => payment.method.toUpperCase() + ' ' + money(payment.amount) + (payment.reference ? ` · Ref ${payment.reference}` : '')).join(' · ') || 'CASH'}</p>
-              <div class="receipt-foot">Thank you for shopping with us. Please keep this receipt for your records.</div>
-            </section>
-          {/if}
+          <p class="muted" style="margin-top:10px">The Rust POS currently uses its own sign-in. Single sign-on from Inventra is the next integration step; do not disable the existing POS until that flow and checkout have been verified.</p>
         {:else if view === 'finance'}
           <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
           <section class="metric-grid report-metrics">
