@@ -22,11 +22,11 @@ func (s *Server) posCatalogSnapshot(w http.ResponseWriter, r *http.Request) erro
 	if p.err != nil {
 		return p.err
 	}
-	if branchID < 1 {
+	if branchID == nil || *branchID < 1 {
 		return errf(http.StatusUnprocessableEntity, "branch_id is required")
 	}
 
-	branch, err := activeBranch(s.db, branchID, tenantIDFromRequest(r))
+	branch, err := activeBranch(s.db, *branchID, tenantIDFromRequest(r))
 	if err != nil {
 		return err
 	}
