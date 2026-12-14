@@ -8,6 +8,8 @@
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const POS_APP_URL = (import.meta.env.VITE_POS_APP_URL || 'https://point-of-sale-ji8k.onrender.com').replace(/\/$/, '');
+  const POS_APP_ORIGIN = new URL(POS_APP_URL).origin;
+  let posFrame;
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
   const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   // Business-day calculations must use the device's local calendar, not UTC.
@@ -1558,19 +1560,19 @@
           </section>
         {:else if view === 'pos'}
           <div class="page-heading pos-page-heading">
-            <div><span class="eyebrow">CONNECTED CASHIER</span><h1>Rust POS</h1><p>Run checkout through the Rust point-of-sale application. Inventra remains your source of truth for products, stock and sales.</p></div>
-            <a class="btn secondary" href={POS_APP_URL} target="_blank" rel="noopener noreferrer">Open POS in new tab ↗</a>
+            <div><span class="eyebrow">CONNECTED CASHIER</span><h1>Rust POS</h1><p>Access checkout using your active Inventra session. Inventra remains the source of truth for products, stock and sales.</p></div>
           </div>
           <section class="panel" style="padding:0;overflow:hidden">
             <iframe
+              bind:this={posFrame}
               title="Inventra Rust Point of Sale"
               src={POS_APP_URL}
+              onload={() => posFrame?.contentWindow?.postMessage({ type: 'INVENTRA_AUTH', token }, POS_APP_ORIGIN)}
               class="rust-pos-frame"
               allow="camera"
               referrerpolicy="strict-origin-when-cross-origin"
             ></iframe>
           </section>
-          <p class="muted" style="margin-top:10px">Sign in here using your separate Rust POS account credentials. Inventra login credentials are not shared with the Rust POS. Both systems remain independently authenticated.</p>
         {:else if view === 'finance'}
           <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
           <section class="metric-grid report-metrics">
