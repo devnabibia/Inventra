@@ -28,6 +28,9 @@ type SalePayment struct {
 }
 
 type Sale struct {
+	Subtotal float64 `json:"subtotal"`
+	Discount float64 `json:"discount"`
+	Tax float64 `json:"tax"`
 	ID int64 `json:"id"`
 	BranchID int64 `json:"branch_id"`
 	Customer *string `json:"customer"`
@@ -39,13 +42,13 @@ type Sale struct {
 	Payments []SalePayment `json:"payments"`
 }
 
-const saleCols = `id, branch_id, customer, customer_id, status, total_cents, created_at`
+const saleCols = `id, branch_id, customer, customer_id, status, subtotal_cents, discount_cents, tax_cents, total_cents, created_at`
 
 func scanSale(sc scanner) (*Sale, error) {
 	var s Sale
-	var total int64
-	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.CustomerID, &s.Status, &total, &s.CreatedAt)
-	s.Total = money(total)
+	var subtotal, discount, tax, total int64
+	err := sc.Scan(&s.ID, &s.BranchID, &s.Customer, &s.CustomerID, &s.Status, &subtotal, &discount, &tax, &total, &s.CreatedAt)
+	s.Subtotal, s.Discount, s.Tax, s.Total = money(subtotal), money(discount), money(tax), money(total)
 	s.Items = []SaleItem{}
 	s.Payments = []SalePayment{}
 	return &s, err
@@ -124,6 +127,7 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		} `json:"items"`
 		Payments []struct { Method string `json:"method"`; Amount float64 `json:"amount"`; Reference *string `json:"reference"` } `json:"payments"`
 		ShiftID int64 `json:"shift_id"`
+		DiscountCents int64 `json:"discount_cents"`
 	}
 	if err := decode(w, r, &in); err != nil {
 		return err
@@ -189,7 +193,7 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 		if err != nil { return err }
 		saleID = newSaleID
 
-		var total int64
+		var subtotal int64
 		for _, pid := range order {
 			n := qty[pid]
 			p, err := activeProduct(tx, pid, tenantIDFromRequest(r))
@@ -207,12 +211,26 @@ func (s *Server) createSale(w http.ResponseWriter, r *http.Request) error {
 				return errf(http.StatusUnprocessableEntity, "sale total is too large")
 			}
 			lineTotal := n * p.unitCents
-			if lineTotal > math.MaxInt64-total {
-				return errf(http.StatusUnprocessableEntity, "sale total is too large")
+			if lineTotal > math.MaxInt64-subtotal {
+				return errf(http.StatusUnprocessableEntity, "sale subtotal is too large")
 			}
-			total += lineTotal
+			subtotal += lineTotal
 		}
-		_, err = tx.Exec(`UPDATE sales SET total_cents = ? WHERE id = ? AND tenant_id = ?`, total, saleID, tenantIDFromRequest(r))
+		if in.DiscountCents < 0 || in.DiscountCents > subtotal {
+			return errf(http.StatusUnprocessableEntity, "discount_cents must be between zero and the sale subtotal")
+		}
+		taxRateBps, err := tenantTaxRateBps(tx, tenantIDFromRequest(r))
+		if err != nil { return err }
+		taxable := subtotal - in.DiscountCents
+		if taxRateBps > 0 && taxable > (math.MaxInt64-5000)/int64(taxRateBps) {
+			return errf(http.StatusUnprocessableEntity, "sale tax is too large")
+		}
+		tax := (taxable*int64(taxRateBps) + 5000) / 10000
+		if taxable > math.MaxInt64-tax {
+			return errf(http.StatusUnprocessableEntity, "sale total is too large")
+		}
+		total := taxable + tax
+		_, err = tx.Exec(`UPDATE sales SET subtotal_cents = ?, discount_cents = ?, tax_cents = ?, total_cents = ? WHERE id = ? AND tenant_id = ?`, subtotal, in.DiscountCents, tax, total, saleID, tenantIDFromRequest(r))
 		if err != nil { return err }
 		payments := in.Payments
 		if len(payments) == 0 { payments = []struct { Method string `json:"method"`; Amount float64 `json:"amount"`; Reference *string `json:"reference"` }{{Method:"cash", Amount:money(total)}} }
