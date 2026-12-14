@@ -666,3 +666,38 @@ input:focus, select:focus, textarea:focus {
 /* Embedded Rust POS module */
 .rust-pos-frame{display:block;width:100%;height:calc(100vh - 245px);min-height:680px;border:0;background:#f4f6fa}
 @media(max-width:760px){.rust-pos-frame{height:calc(100vh - 220px);min-height:620px}}
+
+
+/* Shared Rust POS visual theme */
+:root{
+  color:#172033;
+  background:#f4f6fa;
+  --ink:#172033;
+  --muted:#64748b;
+  --line:#e8edf3;
+  --paper:#fff;
+  --blue:#1d4ed8;
+  --blue-dark:#1e40af;
+}
+body{background:#f4f6fa;color:#172033}
+.sidebar{background:#111827;border-right:1px solid #263449;color:#e5e7eb}
+.sidebar .brand,.sidebar .brand-accent{color:#fff}
+.sidebar .brand-mark{background:#1d4ed8;color:#fff;box-shadow:none}
+.workspace-label{color:#9ca3af}
+.nav-link{color:#cbd5e1}
+.nav-link:hover{background:#263449;color:#fff}
+.nav-link.active{background:#263449;color:#fff}
+.nav-link.active .nav-icon,.nav-link:hover .nav-icon{color:#fff}
+.sidebar .profile{background:#111827;border-top-color:#263449;color:#e5e7eb}
+.sidebar .profile-copy strong{color:#f9fafb}
+.sidebar .profile-copy small,.sidebar .logout-icon{color:#9ca3af}
+.sidebar .avatar{background:#263449;color:#fff}
+.sidebar .help-card{background:#1f2937;border-color:#374151;color:#f9fafb}
+.sidebar .help-card strong{color:#f9fafb}
+.sidebar .help-card p{color:#cbd5e1}
+.sidebar .help-icon{background:#263449;color:#bfdbfe}
+.topbar{background:#fff;border-bottom-color:#e8edf3}
+.btn.primary{background:#1d4ed8;color:#fff;box-shadow:none}
+.btn.primary:hover{background:#1e40af}
+.text-button{color:#1d4ed8}
+.nav-count{background:#fff7ed;color:#c2410c}
