@@ -1559,13 +1559,10 @@
             {:else}<div class="empty-state small"><strong>No stocktakes yet</strong><p>Start a physical count to reconcile your inventory.</p></div>{/if}
           </section>
         {:else if view === 'pos'}
-          <div class="page-heading pos-page-heading">
-            <div><span class="eyebrow">CONNECTED CASHIER</span><h1>Rust POS</h1><p>Access checkout using your active Inventra session. Inventra remains the source of truth for products, stock and sales.</p></div>
-          </div>
           <section class="panel" style="padding:0;overflow:hidden">
             <iframe
               bind:this={posFrame}
-              title="Inventra Rust Point of Sale"
+              title="Inventra Point of Sale"
               src={POS_APP_URL}
               onload={() => posFrame?.contentWindow?.postMessage({ type: 'INVENTRA_AUTH', token }, POS_APP_ORIGIN)}
               class="rust-pos-frame"
