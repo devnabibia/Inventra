@@ -234,6 +234,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /purchase-orders/{id}/receive", s.requireRoles(wrap(s.receivePurchaseOrder), "owner", "manager"))
 	mux.HandleFunc("POST /purchase-orders/{id}/cancel", s.requireRoles(wrap(s.cancelPurchaseOrder), "owner", "manager"))
 
+	mux.HandleFunc("GET /integrations/pos/catalog", wrap(s.posCatalogSnapshot))
+	mux.HandleFunc("GET /settings/tax", wrap(s.getTaxSettings))
+	mux.HandleFunc("PATCH /settings/tax", s.requireRoles(wrap(s.updateTaxSettings), "owner", "manager"))
 	mux.HandleFunc("GET /stock", wrap(s.listStock))
 	mux.HandleFunc("POST /stock/receive", wrap(s.receiveStock))
 	mux.HandleFunc("POST /stocktakes", s.requireRoles(wrap(s.createStocktake), "owner", "manager"))
@@ -265,6 +268,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /payments/stripe/webhook", wrap(s.stripeWebhook))
 	mux.HandleFunc("GET /payments/{id}", wrap(s.getPaymentIntent))
 
+	mux.HandleFunc("GET /pos/idempotency/{key}", wrap(s.getSaleByIdempotencyKey))
 	mux.HandleFunc("POST /sales", wrap(s.createSale))
 	mux.HandleFunc("GET /sales", wrap(s.listSales))
 	mux.HandleFunc("GET /sales/{id}", wrap(s.getSaleH))
