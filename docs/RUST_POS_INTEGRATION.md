@@ -12,12 +12,12 @@ This document defines the first supported integration boundary between Inventra 
 
 Authenticate using the existing `POST /auth/login` flow. Keep the returned bearer token only in the Rust server process or protected deployment secret store.
 
-Use these existing endpoints:
+Use these endpoints:
 
 1. `GET /auth/me` to verify the session and identify the selected tenant.
 2. `GET /branches?active_only=true` to select an active selling branch.
-3. `GET /products?active_only=true&limit=500&offset=0` and continue pagination until all products are read.
-4. `GET /stock?branch_id={branch_id}&limit=5000&offset=0` and continue pagination until all stock rows are read.
+3. `GET /integrations/pos/catalog?branch_id={branch_id}&limit=500&offset=0` to load an authenticated, tenant-scoped branch snapshot containing the branch, active products, and branch stock. The response contains `branch`, `products`, and `stock` arrays. Continue pagination until the product catalogue has been fully read.
+4. The existing `GET /products` and `GET /stock` endpoints remain available for independent pagination or targeted refreshes.
 
 Join stock to products by `product_id`, not by SKU. SKU and barcode are useful search/display fields but are not guaranteed globally unique. Treat Inventra product and branch IDs as opaque remote identifiers; do not assume they match local Rust database IDs.
 
