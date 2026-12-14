@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 )
@@ -43,11 +45,6 @@ func TestTenantTaxPolicyAppliesToPOSCheckoutAndIsIdempotent(t *testing.T) {
 		"discount_cents":200,
 		"payments":[]any{map[string]any{"method":"cash","amount":21.11}},
 	}
-	rec := authRequest(t, handler, http.MethodPost, "/sales", body, account.Token)
-	rec.Header().Set("Idempotency-Key", "pos-tax-checkout-001")
-	// authRequest dispatches immediately; issue the keyed request directly.
-	request := func(payload any) *http.ResponseRecorder { return nil }
-	_ = request
 	reqBody, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/sales", bytes.NewReader(reqBody))
 	req.Header.Set("Authorization", "Bearer "+account.Token)
