@@ -1570,7 +1570,7 @@
               referrerpolicy="strict-origin-when-cross-origin"
             ></iframe>
           </section>
-          <p class="muted" style="margin-top:10px">The Rust POS currently uses its own sign-in. Single sign-on from Inventra is the next integration step; do not disable the existing POS until that flow and checkout have been verified.</p>
+          <p class="muted" style="margin-top:10px">Sign in here using your separate Rust POS account credentials. Inventra login credentials are not shared with the Rust POS. Both systems remain independently authenticated.</p>
         {:else if view === 'finance'}
           <div class="page-heading"><div><span class="eyebrow">FINANCIAL CONTROL</span><h1>Business finances</h1><p>Track operating expenses and understand gross and net profit from recorded sales.</p></div><div class="top-actions"><button class="btn secondary" onclick={() => downloadCSV('expenses')}>Export expenses ↓</button><button class="btn secondary" onclick={loadFinance}>↻ Refresh finances</button></div></div>
           <section class="metric-grid report-metrics">
