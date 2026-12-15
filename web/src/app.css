@@ -701,3 +701,31 @@ body{background:#f4f6fa;color:#172033}
 .btn.primary:hover{background:#1e40af}
 .text-button{color:#1d4ed8}
 .nav-count{background:#fff7ed;color:#c2410c}
+
+
+/* Compact navigation */
+.sidebar{width:208px;padding:18px 12px 12px}
+.sidebar-brand{gap:9px;padding:0 7px 24px}
+.sidebar-brand .brand-mark{width:29px;height:29px;border-radius:8px}
+.sidebar-brand{font-size:18px}
+.workspace-label{padding:0 9px 8px;font-size:8px}
+.sidebar nav{gap:3px}
+.nav-link{height:36px;gap:10px;padding:0 9px;border-radius:7px;font-size:11px}
+.nav-icon{width:16px;font-size:15px}
+.nav-count{padding:2px 6px;font-size:9px}
+.sidebar-bottom .help-card{padding:11px;margin-bottom:10px}
+.sidebar-bottom .profile{gap:8px;padding:9px 3px 1px}
+.sidebar-bottom .avatar{width:28px;height:28px;font-size:11px}
+.main-area{margin-left:208px}
+@media(max-width:1180px){
+  .sidebar{width:198px;padding:16px 10px 10px}
+  .main-area{margin-left:198px}
+}
+@media(max-width:900px){
+  .sidebar{width:62px;padding:16px 7px}
+  .main-area{margin-left:62px}
+}
+@media(max-width:620px){
+  .sidebar{width:auto}
+  .main-area{margin-left:0}
+}
