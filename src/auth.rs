@@ -1018,6 +1018,21 @@ struct PlatformAnnouncement {
     updated_at: Option<String>,
 }
 
+pub async fn list_announcements(
+    State(st): State<AppState>,
+    Authed(_me): Authed,
+) -> ApiResult<Response> {
+    let rows: Vec<PlatformAnnouncement> = sqlx::query_as(
+        "SELECT id, title, body, (is_published = 1) AS is_published, created_at, updated_at
+         FROM platform_announcements
+         WHERE is_published = 1
+         ORDER BY id DESC LIMIT 10"
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(reply(200, rows))
+}
+
 pub async fn platform_admin_announcements(State(st): State<AppState>) -> ApiResult<Response> {
     let rows: Vec<PlatformAnnouncement> = sqlx::query_as(
         "SELECT id, title, body, (is_published = 1) AS is_published, created_at, updated_at
