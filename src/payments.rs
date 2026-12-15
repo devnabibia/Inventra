@@ -522,6 +522,7 @@ pub async fn get_payment_intent(
 pub async fn consume_payment_intent(
     c: &mut PgConnection,
     tenant: i64,
+    branch_id: i64,
     sale_id: i64,
     method: &str,
     amount: i64,
@@ -530,14 +531,18 @@ pub async fn consume_payment_intent(
     let Some(id) = reference.and_then(|r| r.strip_prefix("INVENTRA-PAY:")) else {
         return Ok(());
     };
-    let row: Option<(String, String, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT provider, status, amount_cents, sale_id FROM payment_intents WHERE id = $1 AND tenant_id = $2",
+    let row: Option<(String, String, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT provider, status, amount_cents, sale_id, branch_id
+         FROM payment_intents WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
     )
     .bind(id)
     .bind(tenant)
     .fetch_optional(&mut *c)
     .await?;
-    let (provider, status, cents, existing) = row.ok_or_else(|| err(422, "payment intent does not exist"))?;
+    let (provider, status, cents, existing, intent_branch) = row.ok_or_else(|| err(422, "payment intent does not exist"))?;
+    if intent_branch.is_some_and(|bound_branch| bound_branch != branch_id) {
+        return Err(err(409, "payment intent belongs to a different branch"));
+    }
     let expected = if method == "card" { "card" } else { "mpesa" };
     if status != "paid" || provider != expected || cents != amount || existing.is_some() {
         return Err(err(
@@ -545,11 +550,14 @@ pub async fn consume_payment_intent(
             "provider payment is not confirmed, does not match amount, or was already used",
         ));
     }
-    let n = sqlx::query("UPDATE payment_intents SET sale_id = $1, updated_at = $2 WHERE id = $3 AND tenant_id = $4 AND status = 'paid' AND sale_id IS NULL")
+    let n = sqlx::query("UPDATE payment_intents SET sale_id = $1, updated_at = $2
+         WHERE id = $3 AND tenant_id = $4 AND status = 'paid' AND sale_id IS NULL
+           AND (branch_id IS NULL OR branch_id = $5)")
         .bind(sale_id)
         .bind(now_ts())
         .bind(id)
         .bind(tenant)
+        .bind(branch_id)
         .execute(&mut *c)
         .await?
         .rows_affected();
