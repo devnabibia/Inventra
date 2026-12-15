@@ -430,7 +430,7 @@
       authConfirmPassword = '';
       view = 'overview';
       await loadPlatformAccess();
-      notice = authMode === 'register' ? 'Your business workspace is ready.' : 'Welcome back.';
+      notice = authMode === 'register' ? 'Your business is ready.' : 'Welcome back.';
       await loadMemberships();
       await loadPaymentConfig();
       await refreshData();
