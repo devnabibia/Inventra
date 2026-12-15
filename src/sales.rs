@@ -549,6 +549,24 @@ async fn lock_sale(c: &mut PgConnection, sale_id: i64, tenant: i64) -> ApiResult
 }
 
 /// Cancels a sale and returns its items to the selling branch's stock.
+
+/// POS voids are branch-bound and retain Inventra's owner/manager restriction.
+pub async fn pos_void_sale(
+    State(st): State<AppState>,
+    Authed(me): Authed,
+    Extension(branch): Extension<crate::pos_sso::PosBranch>,
+    Id(id): Id,
+) -> ApiResult<Response> {
+    if !matches!(me.role.as_str(), "owner" | "manager") {
+        return Err(err(403, "your business role cannot void POS sales"));
+    }
+    let sale = get_sale_db(&st.db, id, me.tenant_id).await?;
+    if sale.branch_id != branch.0 {
+        return Err(err(404, "sale not found"));
+    }
+    void_sale(State(st), Authed(me), Id(id)).await
+}
+
 pub async fn void_sale(State(st): State<AppState>, Authed(me): Authed, Id(id): Id) -> ApiResult<Response> {
     let tenant = me.tenant_id;
     let mut tx = st.db.begin().await?;
@@ -960,6 +978,25 @@ pub struct ReturnIn {
     refund_method: String,
     restock: Option<bool>,
     items: Vec<ReturnLineIn>,
+}
+
+
+/// POS returns are restricted to the credential's branch and manager roles.
+pub async fn pos_create_sale_return(
+    State(st): State<AppState>,
+    Authed(me): Authed,
+    Extension(branch): Extension<crate::pos_sso::PosBranch>,
+    Id(id): Id,
+    Js(input): Js<ReturnIn>,
+) -> ApiResult<Response> {
+    if !matches!(me.role.as_str(), "owner" | "manager") {
+        return Err(err(403, "your business role cannot process POS returns"));
+    }
+    let sale = get_sale_db(&st.db, id, me.tenant_id).await?;
+    if sale.branch_id != branch.0 {
+        return Err(err(404, "sale not found"));
+    }
+    create_sale_return(State(st), Authed(me), Id(id), Js(input)).await
 }
 
 pub async fn create_sale_return(
