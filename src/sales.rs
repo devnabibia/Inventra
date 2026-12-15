@@ -9,7 +9,7 @@ use crate::payments::consume_payment_intent;
 use crate::state::AppState;
 use crate::stock::{change_stock, StockOut, STOCK_OUT_COLS};
 use crate::util::*;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -608,14 +608,14 @@ struct CatalogSnapshot {
 pub async fn pos_catalog_snapshot(
     State(st): State<AppState>,
     Authed(me): Authed,
+    Extension(pos_branch): Extension<crate::pos_sso::PosBranch>,
     mut p: Params,
 ) -> ApiResult<Response> {
-    let branch_id = p.id("branch_id");
+    // The branch comes from the server-validated POS credential, never from
+    // a query parameter supplied by the browser.
+    let branch_id = pos_branch.0;
     let (limit, offset) = p.page(500, 500);
     p.check()?;
-    let branch_id = branch_id
-        .filter(|b| *b >= 1)
-        .ok_or_else(|| err(422, "branch_id is required"))?;
     let branch = active_branch(&st.db, branch_id, me.tenant_id).await?;
     let products: Vec<Product> = sqlx::query_as(&format!(
         "SELECT {PRODUCT_COLS} FROM products WHERE tenant_id = $1 AND is_active = 1 ORDER BY name, id LIMIT $2 OFFSET $3"
