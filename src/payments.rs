@@ -6,7 +6,7 @@ use crate::error::{err, ApiResult};
 use crate::state::AppState;
 use crate::util::*;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use base64::Engine;
@@ -111,7 +111,9 @@ pub async fn start_mpesa_stk(
     State(st): State<AppState>,
     Authed(me): Authed,
     Js(input): Js<StkIn>,
+    pos_branch: Option<Extension<crate::pos_sso::PosBranch>>,
 ) -> ApiResult<Response> {
+    let branch_id = pos_branch.map(|Extension(branch)| branch.0);
     let cents = to_cents(input.amount);
     if !valid_money(input.amount) || cents <= 0 {
         return Err(err(422, "amount must be greater than zero"));
@@ -176,11 +178,12 @@ pub async fn start_mpesa_stk(
     let id = random_hex(16);
     let now = chrono::Utc::now();
     sqlx::query(
-        "INSERT INTO payment_intents(id, tenant_id, provider, amount_cents, status, phone, created_at, updated_at)
-         VALUES ($1, $2, 'mpesa', $3, 'pending', $4, $5, $5)",
+        "INSERT INTO payment_intents(id, tenant_id, branch_id, provider, amount_cents, status, phone, created_at, updated_at)
+         VALUES ($1, $2, $3, 'mpesa', $4, 'pending', $5, $6, $6)",
     )
     .bind(&id)
     .bind(me.tenant_id)
+    .bind(branch_id)
     .bind(cents)
     .bind(&phone)
     .bind(ts(now))
@@ -331,7 +334,9 @@ pub async fn start_card_checkout(
     State(st): State<AppState>,
     Authed(me): Authed,
     Js(input): Js<CardIn>,
+    pos_branch: Option<Extension<crate::pos_sso::PosBranch>>,
 ) -> ApiResult<Response> {
+    let branch_id = pos_branch.map(|Extension(branch)| branch.0);
     let s = &st.cfg.stripe;
     if s.secret_key.is_empty() || s.success_url.is_empty() || s.cancel_url.is_empty() {
         return Err(err(
@@ -345,9 +350,10 @@ pub async fn start_card_checkout(
     }
     let id = random_hex(16);
     let now = now_ts();
-    sqlx::query("INSERT INTO payment_intents(id, tenant_id, provider, amount_cents, status, created_at, updated_at) VALUES ($1, $2, 'card', $3, 'pending', $4, $4)")
+    sqlx::query("INSERT INTO payment_intents(id, tenant_id, branch_id, provider, amount_cents, status, created_at, updated_at) VALUES ($1, $2, $3, 'card', $4, 'pending', $5, $5)")
         .bind(&id)
         .bind(me.tenant_id)
+        .bind(branch_id)
         .bind(cents)
         .bind(&now)
         .execute(&st.db)
@@ -493,13 +499,18 @@ pub async fn get_payment_intent(
     State(st): State<AppState>,
     Authed(me): Authed,
     Path(id): Path<String>,
+    pos_branch: Option<Extension<crate::pos_sso::PosBranch>>,
 ) -> ApiResult<Response> {
+    let branch_id = pos_branch.map(|Extension(branch)| branch.0);
     let p: PaymentIntent = sqlx::query_as(
         "SELECT id, provider, amount_cents, status, provider_reference, checkout_url, created_at
-         FROM payment_intents WHERE id = $1 AND tenant_id = $2",
+         FROM payment_intents
+         WHERE id = $1 AND tenant_id = $2
+           AND ($3::BIGINT IS NULL OR branch_id IS NULL OR branch_id = $3)",
     )
     .bind(id)
     .bind(me.tenant_id)
+    .bind(branch_id)
     .fetch_optional(&st.db)
     .await?
     .ok_or_else(|| err(404, "payment intent not found"))?;
