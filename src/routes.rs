@@ -62,6 +62,7 @@ pub fn router(st: AppState) -> Router {
         .route("/auth/password-reset/request", post(auth::request_password_reset))
         .route("/auth/password-reset/confirm", post(auth::reset_password))
         .route("/auth/me", get(auth::me))
+        .route("/announcements", get(auth::list_announcements))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/sessions", get(auth::list_sessions))
         .route("/auth/sessions/{sessionID}", delete(auth::revoke_session))
