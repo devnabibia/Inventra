@@ -95,6 +95,10 @@ pub fn router(st: AppState) -> Router {
             patch(auth::platform_admin_set_user_status).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
         )
         .route(
+            "/platform/subscriptions",
+            get(auth::platform_admin_subscriptions).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
+        )
+        .route(
             "/platform/support-tickets",
             get(auth::platform_admin_support_tickets).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
         )
