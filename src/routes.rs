@@ -3,7 +3,7 @@
 
 use crate::state::AppState;
 use crate::util::reply;
-use crate::{auth, catalog, customers, finance, middleware as mw, payments, purchasing, sales, stock};
+use crate::{auth, catalog, customers, finance, middleware as mw, payments, purchasing, sales, stock, pos_sso};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::{from_fn, from_fn_with_state};
@@ -67,6 +67,7 @@ pub fn router(st: AppState) -> Router {
         .route("/auth/sessions/{sessionID}", delete(auth::revoke_session))
         .route("/auth/memberships", get(auth::list_memberships))
         .route("/auth/switch", post(auth::switch_membership))
+        .route("/integrations/pos/handoff", post(pos_sso::issue_handoff))
         // ---- platform administration
         .route(
             "/platform/me",
