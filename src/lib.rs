@@ -6,6 +6,7 @@ pub mod error;
 pub mod finance;
 pub mod middleware;
 pub mod payments;
+pub mod pos_sso;
 pub mod purchasing;
 pub mod routes;
 pub mod sales;
