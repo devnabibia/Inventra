@@ -183,3 +183,21 @@ pub async fn identity_from_pos_headers(
         None => Err(err(401, "invalid or expired POS session")),
     }
 }
+
+
+/// Minimal identity endpoint for the POS server to validate its scoped credential.
+pub async fn pos_me(
+    axum::extract::Extension(identity): axum::extract::Extension<Identity>,
+    axum::extract::Extension(branch): axum::extract::Extension<PosBranch>,
+) -> Response {
+    reply(200, json!({
+        "user": {
+            "id": identity.user_id,
+            "email": identity.email,
+            "full_name": identity.full_name,
+            "role": identity.role
+        },
+        "business_id": identity.tenant_id,
+        "branch_id": branch.0
+    }))
+}
