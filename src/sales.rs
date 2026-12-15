@@ -387,7 +387,7 @@ async fn create_sale_tx(st: &AppState, me: &Identity, input: &SaleIn, key: &str,
         shift = Some(input.shift_id);
     }
     for t in &tenders {
-        consume_payment_intent(&mut tx, tenant, sale_id, &t.method, t.cents, t.reference.as_deref()).await?;
+        consume_payment_intent(&mut tx, tenant, input.branch_id, sale_id, &t.method, t.cents, t.reference.as_deref()).await?;
         sqlx::query(
             "INSERT INTO sale_payments(tenant_id, sale_id, cashier_shift_id, method, amount_cents, reference, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
