@@ -1312,7 +1312,6 @@
         </button>
       </nav>
       <div class="sidebar-bottom">
-        <div class="help-card"><span class="help-icon">✦</span><strong>Keep stock moving</strong><p>Record every receipt and sale to keep your numbers reliable.</p></div>
         <div class="profile" aria-label="Signed-in account">
           <span class="avatar">{(user?.full_name || 'U').slice(0,1).toUpperCase()}</span>
           <span class="profile-copy"><strong>{user?.full_name || 'Business user'}</strong><small>{user?.role || 'owner'}</small></span>
