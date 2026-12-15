@@ -176,6 +176,8 @@ pub fn router(st: AppState) -> Router {
         // ---- POS integration & settings
         .route("/integrations/pos/catalog", get(sales::pos_catalog_snapshot))
         .route("/integrations/pos/sales", post(sales::pos_create_sale))
+        .route("/integrations/pos/sales/{id}/void", post(sales::pos_void_sale))
+        .route("/integrations/pos/sales/{id}/returns", post(sales::pos_create_sale_return))
         .route(
             "/settings/tax",
             patch(sales::update_tax_settings)
