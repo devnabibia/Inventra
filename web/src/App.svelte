@@ -1243,7 +1243,7 @@
 {#if !token}
   <main class="auth-shell">
     <section class="auth-visual">
-      <div class="brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
+      <div class="brand"><img class="brand-mark" src="/icons/inventra-workflow.svg" alt="" /><span>inven<span class="brand-accent">tra</span></span></div>
       <div class="auth-copy">
         <span class="eyebrow">INVENTORY, IN CONTROL</span>
         <h1>Know your stock.<br /><em>Grow your business.</em></h1>
@@ -1257,7 +1257,7 @@
     </section>
     <section class="auth-panel">
       <div class="auth-card">
-        <div class="mobile-brand brand"><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></div>
+        <div class="mobile-brand brand"><img class="brand-mark" src="/icons/inventra-workflow.svg" alt="" /><span>inven<span class="brand-accent">tra</span></span></div>
         <span class="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : authMode === 'register' ? 'GET STARTED' : authMode === 'reset-request' ? 'ACCOUNT RECOVERY' : 'SECURE YOUR ACCOUNT'}</span>
         <h2>{authMode === 'login' ? 'Sign in to Inventra' : authMode === 'register' ? 'Create your business account' : authMode === 'reset-request' ? 'Reset your password' : 'Choose a new password'}</h2>
         <p class="muted">{authMode === 'login' ? 'Access your business inventory and sales.' : authMode === 'register' ? 'Set up your business account in a few steps.' : authMode === 'reset-request' ? 'Enter your account email and we will send a secure reset link if it matches an account.' : 'Your reset link is valid for 30 minutes and can only be used once.'}</p>
@@ -1301,7 +1301,7 @@
 {:else}
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><span class="brand-mark">I</span><span>inven<span class="brand-accent">tra</span></span></a>
+      <a class="brand sidebar-brand" href="#overview" onclick={() => view = 'overview'}><img class="brand-mark" src="/icons/inventra-workflow.svg" alt="" /><span>inven<span class="brand-accent">tra</span></span></a>
       <div class="workspace-label">BUSINESS</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
