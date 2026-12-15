@@ -548,8 +548,6 @@ async fn lock_sale(c: &mut PgConnection, sale_id: i64, tenant: i64) -> ApiResult
     found.map(|_| ()).ok_or_else(|| err(404, "sale not found"))
 }
 
-/// Cancels a sale and returns its items to the selling branch's stock.
-
 /// POS voids are branch-bound and retain Inventra's owner/manager restriction.
 pub async fn pos_void_sale(
     State(st): State<AppState>,
@@ -567,6 +565,7 @@ pub async fn pos_void_sale(
     void_sale(State(st), Authed(me), Id(id)).await
 }
 
+/// Cancels a sale and returns its items to the selling branch's stock.
 pub async fn void_sale(State(st): State<AppState>, Authed(me): Authed, Id(id): Id) -> ApiResult<Response> {
     let tenant = me.tenant_id;
     let mut tx = st.db.begin().await?;
