@@ -519,6 +519,8 @@ pub async fn get_payment_intent(
 
 /// Binds a confirmed provider payment to exactly one sale. Manual references
 /// (e.g. cash-office reconciliation) are accepted without a provider intent.
+type PaymentIntentConsumptionRow = (String, String, i64, Option<i64>, Option<i64>);
+
 pub async fn consume_payment_intent(
     c: &mut PgConnection,
     tenant: i64,
@@ -531,7 +533,7 @@ pub async fn consume_payment_intent(
     let Some(id) = reference.and_then(|r| r.strip_prefix("INVENTRA-PAY:")) else {
         return Ok(());
     };
-    let row: Option<(String, String, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+    let row: Option<PaymentIntentConsumptionRow> = sqlx::query_as(
         "SELECT provider, status, amount_cents, sale_id, branch_id
          FROM payment_intents WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
     )
