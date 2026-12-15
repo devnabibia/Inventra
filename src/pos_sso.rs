@@ -1,5 +1,5 @@
 //! Secure server-to-server POS SSO exchange.
-use crate::auth::Authed;
+use crate::auth::{Authed, Identity};
 use crate::error::{err, ApiResult};
 use crate::state::AppState;
 use crate::util::{random_hex, reply, token_hash};
@@ -134,4 +134,52 @@ pub async fn exchange_handoff(
         "business_id": identity.tenant_id,
         "branch_id": identity.branch_id
     })))
+}
+
+
+/// Branch context carried by a POS-scoped credential. This is deliberately
+/// separate from the general Inventra identity so POS requests cannot choose
+/// another branch through client-controlled parameters.
+#[derive(Clone, Copy, Debug)]
+pub struct PosBranch(pub i64);
+
+/// Resolve a POS-only bearer credential. The query revalidates the user,
+/// membership and branch on every request so deactivation takes effect
+/// immediately. Callers must expose this identity only on POS integration routes.
+pub async fn identity_from_pos_headers(
+    st: &AppState,
+    headers: &HeaderMap,
+) -> ApiResult<(Identity, PosBranch)> {
+    let header = headers.get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok()).unwrap_or("");
+    let token = header.strip_prefix("Bearer ").unwrap_or("").trim();
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(err(401, "invalid or expired POS session"));
+    }
+    let audience = configured("POS_SSO_AUDIENCE");
+    if audience.is_empty() {
+        return Err(err(503, "POS SSO is not configured"));
+    }
+    let row = sqlx::query_as::<_, (i64, i64, String, String, String, i64)>(
+        "SELECT u.id, p.tenant_id, u.email, u.full_name, m.role, p.branch_id
+         FROM pos_access_tokens p
+         JOIN users u ON u.id = p.user_id
+         JOIN memberships m ON m.user_id = p.user_id AND m.tenant_id = p.tenant_id
+         JOIN branches b ON b.id = p.branch_id AND b.tenant_id = p.tenant_id
+         WHERE p.token_hash = $1 AND p.audience = $2
+           AND p.expires_at > $3 AND p.revoked_at IS NULL
+           AND u.is_active = 1 AND b.is_active = 1"
+    )
+    .bind(token_hash(token))
+    .bind(audience)
+    .bind(chrono::Utc::now().timestamp())
+    .fetch_optional(&st.db)
+    .await?;
+    match row {
+        Some((user_id, tenant_id, email, full_name, role, branch_id)) => Ok((
+            Identity { user_id, tenant_id, email, full_name, role },
+            PosBranch(branch_id),
+        )),
+        None => Err(err(401, "invalid or expired POS session")),
+    }
 }
