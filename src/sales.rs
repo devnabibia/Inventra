@@ -471,13 +471,13 @@ pub async fn pos_create_sale(
     if let Some(payments) = input.payments.as_ref() {
         for payment in payments {
             let method = payment.method.trim().to_lowercase();
-            if !matches!(method.as_str(), "cash" | "mpesa") {
-                return Err(err(422, "POS SSO accepts cash or confirmed M-Pesa payments"));
+            if !matches!(method.as_str(), "cash" | "mpesa" | "card") {
+                return Err(err(422, "POS SSO accepts cash, M-Pesa or card payments"));
             }
-            if method == "mpesa"
+            if matches!(method.as_str(), "mpesa" | "card")
                 && !payment.reference.as_deref().unwrap_or("").starts_with("INVENTRA-PAY:")
             {
-                return Err(err(422, "M-Pesa checkout requires a confirmed Inventra payment intent"));
+                return Err(err(422, "electronic checkout requires a confirmed Inventra payment intent"));
             }
             if method == "cash" && payment.reference.is_some() {
                 return Err(err(422, "cash payments cannot include a provider payment reference"));
