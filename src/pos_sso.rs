@@ -1,19 +1,44 @@
-//! Short-lived POS launch credentials. The raw handoff code is returned once;
-//! only its SHA-256 hash is persisted. Exchange is a separate server-to-server step.
+//! Secure server-to-server POS SSO exchange.
 use crate::auth::Authed;
 use crate::error::{err, ApiResult};
 use crate::state::AppState;
 use crate::util::{random_hex, reply, token_hash};
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::Json;
 use axum::response::Response;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use subtle::ConstantTimeEq;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct IssueHandoffInput {
-    pub branch_id: i64,
+pub struct IssueHandoffInput { pub branch_id: i64 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExchangeInput { pub handoff_code: String }
+
+#[derive(Serialize, sqlx::FromRow)]
+struct HandoffIdentity {
+    user_id: i64,
+    tenant_id: i64,
+    branch_id: i64,
+    email: String,
+    full_name: String,
+    role: String,
+}
+
+fn configured(name: &str) -> String {
+    std::env::var(name).unwrap_or_default().trim().to_string()
+}
+
+fn valid_service_secret(headers: &HeaderMap) -> bool {
+    let expected = configured("POS_SSO_SHARED_SECRET");
+    let supplied = headers.get("x-pos-sso-secret").and_then(|v| v.to_str().ok()).unwrap_or("");
+    !expected.is_empty()
+        && expected.len() == supplied.len()
+        && bool::from(expected.as_bytes().ct_eq(supplied.as_bytes()))
 }
 
 pub async fn issue_handoff(
@@ -24,51 +49,89 @@ pub async fn issue_handoff(
     if input.branch_id < 1 {
         return Err(err(422, "branch_id must be a positive integer"));
     }
-
-    let audience = std::env::var("POS_SSO_AUDIENCE")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let audience = configured("POS_SSO_AUDIENCE");
     if audience.is_empty() || audience.len() > 255 {
         return Err(err(503, "POS SSO is not configured"));
     }
-
-    // Never trust the browser's branch selection without checking its tenant.
     let branch = sqlx::query_scalar::<_, i64>(
         "SELECT id FROM branches WHERE id = $1 AND tenant_id = $2 AND is_active = 1",
     )
-    .bind(input.branch_id)
-    .bind(me.tenant_id)
-    .fetch_optional(&st.db)
-    .await?;
+    .bind(input.branch_id).bind(me.tenant_id).fetch_optional(&st.db).await?;
     if branch.is_none() {
         return Err(err(403, "the selected branch is not active or is not part of this business"));
     }
-
     let code = random_hex(32);
-    let code_hash = token_hash(&code);
     let now = chrono::Utc::now().timestamp();
     let expires_at = now + 60;
-
     sqlx::query(
         "INSERT INTO pos_handoff_codes
          (code_hash, user_id, tenant_id, branch_id, audience, expires_at, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
-    .bind(code_hash)
-    .bind(me.user_id)
-    .bind(me.tenant_id)
-    .bind(input.branch_id)
-    .bind(&audience)
-    .bind(expires_at)
-    .bind(now)
-    .execute(&st.db)
-    .await?;
-
+    .bind(token_hash(&code)).bind(me.user_id).bind(me.tenant_id)
+    .bind(input.branch_id).bind(&audience).bind(expires_at).bind(now)
+    .execute(&st.db).await?;
     Ok(reply(201, json!({
-        "handoff_code": code,
+        "handoff_code": code, "expires_at": expires_at,
+        "expires_in_seconds": 60, "audience": audience
+    })))
+}
+
+/// Called only by the POS backend. The code is consumed atomically and exchanged
+/// for an eight-hour credential restricted to this user, tenant and branch.
+pub async fn exchange_handoff(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<ExchangeInput>,
+) -> ApiResult<Response> {
+    if !valid_service_secret(&headers) {
+        return Err(err(401, "POS service authentication failed"));
+    }
+    if input.handoff_code.len() != 64 || !input.handoff_code.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(err(401, "handoff code is invalid or expired"));
+    }
+    let audience = configured("POS_SSO_AUDIENCE");
+    if audience.is_empty() {
+        return Err(err(503, "POS SSO is not configured"));
+    }
+    let now = chrono::Utc::now().timestamp();
+    let mut tx = st.db.begin().await?;
+    let identity = sqlx::query_as::<_, HandoffIdentity>(
+        "UPDATE pos_handoff_codes h
+         SET consumed_at = $2
+         FROM memberships m, users u, branches b
+         WHERE h.code_hash = $1 AND h.consumed_at IS NULL
+           AND h.expires_at > $2 AND h.audience = $3
+           AND m.user_id = h.user_id AND m.tenant_id = h.tenant_id
+           AND u.id = h.user_id AND u.is_active = 1
+           AND b.id = h.branch_id AND b.tenant_id = h.tenant_id AND b.is_active = 1
+         RETURNING h.user_id, h.tenant_id, h.branch_id, u.email, u.full_name, m.role",
+    )
+    .bind(token_hash(&input.handoff_code)).bind(now).bind(&audience)
+    .fetch_optional(&mut *tx).await?;
+    let Some(identity) = identity else {
+        return Err(err(401, "handoff code is invalid, expired or already used"));
+    };
+    let access_token = random_hex(32);
+    let expires_at = now + 8 * 60 * 60;
+    sqlx::query(
+        "INSERT INTO pos_access_tokens
+         (token_hash, user_id, tenant_id, branch_id, audience, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(token_hash(&access_token)).bind(identity.user_id).bind(identity.tenant_id)
+    .bind(identity.branch_id).bind(&audience).bind(expires_at).bind(now)
+    .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(reply(200, json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
         "expires_at": expires_at,
-        "expires_in_seconds": 60,
-        "audience": audience
+        "user": {
+            "id": identity.user_id, "email": identity.email,
+            "full_name": identity.full_name, "role": identity.role
+        },
+        "business_id": identity.tenant_id,
+        "branch_id": identity.branch_id
     })))
 }
