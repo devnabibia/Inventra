@@ -6,6 +6,7 @@
 
   let overview = null;
   let businesses = [];
+  let subscriptions = [];
   let users = [];
   let supportTickets = [];
   let securityEvents = [];
@@ -39,9 +40,10 @@
     loading = true;
     error = '';
     try {
-      const [summary, businessRows, userRows, ticketRows, eventRows, announcementRows] = await Promise.all([
+      const [summary, businessRows, subscriptionRows, userRows, ticketRows, eventRows, announcementRows] = await Promise.all([
         request('/platform/overview'),
         request('/platform/businesses'),
+        request('/platform/subscriptions'),
         request('/platform/users'),
         request('/platform/support-tickets'),
         request('/platform/security-events'),
@@ -49,6 +51,7 @@
       ]);
       overview = summary;
       businesses = businessRows || [];
+      subscriptions = subscriptionRows || [];
       users = userRows || [];
       supportTickets = ticketRows || [];
       securityEvents = eventRows || [];
@@ -161,6 +164,24 @@
       {:else}
         <div class="empty-state small"><strong>No businesses found</strong></div>
       {/if}
+    </section>
+
+    <section class="panel platform-business-panel">
+      <div class="panel-heading"><div><h3>Subscriptions</h3><p>{subscriptions.length} latest business subscriptions</p></div></div>
+      {#if subscriptions.length}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Amount</th><th>Renewal</th></tr></thead>
+          <tbody>{#each subscriptions as subscription}
+            <tr>
+              <td class="strong">{subscription.business_name || ('Business #' + subscription.tenant_id)}</td>
+              <td>{subscription.plan_slug}</td>
+              <td><span class="status-pill">{subscription.status}</span></td>
+              <td>{money(subscription.amount_kes)}</td>
+              <td>{dateLabel(subscription.renews_at)}</td>
+            </tr>
+          {/each}</tbody>
+        </table></div>
+      {:else}<div class="empty-state small"><strong>No subscriptions recorded yet</strong></div>{/if}
     </section>
 
     <section class="panel platform-users-panel">
