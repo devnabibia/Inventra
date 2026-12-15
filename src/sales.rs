@@ -465,6 +465,9 @@ pub async fn pos_create_sale(
     Js(mut input): Js<SaleIn>,
 ) -> ApiResult<Response> {
     input.branch_id = branch.0;
+    if input.payments.as_ref().is_some_and(|payments| payments.iter().any(|payment| payment.method.trim().to_lowercase() != "cash")) {
+        return Err(err(422, "POS SSO currently accepts cash payments only; card and M-Pesa require a confirmed Inventra payment intent"));
+    }
     let key = headers.get("idempotency-key")
         .and_then(|v| v.to_str().ok()).map(str::trim).unwrap_or_default().to_string();
     if key.len() > 128 {
