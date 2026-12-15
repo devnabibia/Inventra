@@ -70,6 +70,7 @@ pub async fn cors(State(st): State<AppState>, req: Request, next: Next) -> Respo
 
 fn is_public_path(path: &str) -> bool {
     path == "/health"
+        || path == "/integrations/pos/exchange"
         || path.starts_with("/auth/")
         || path.starts_with("/payments/mpesa/callback/")
         || path == "/payments/stripe/webhook"
