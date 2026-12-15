@@ -10,8 +10,6 @@
   let users = [];
   let supportTickets = [];
   let securityEvents = [];
-  let announcements = [];
-  let announcementForm = { title: '', body: '', is_published: false };
   let loading = true;
   let error = '';
   let busyUserId = null;
@@ -40,14 +38,13 @@
     loading = true;
     error = '';
     try {
-      const [summary, businessRows, subscriptionRows, userRows, ticketRows, eventRows, announcementRows] = await Promise.all([
+      const [summary, businessRows, subscriptionRows, userRows, ticketRows, eventRows] = await Promise.all([
         request('/platform/overview'),
         request('/platform/businesses'),
         request('/platform/subscriptions'),
         request('/platform/users'),
         request('/platform/support-tickets'),
-        request('/platform/security-events'),
-        request('/platform/announcements')
+        request('/platform/security-events')
       ]);
       overview = summary;
       businesses = businessRows || [];
@@ -55,7 +52,6 @@
       users = userRows || [];
       supportTickets = ticketRows || [];
       securityEvents = eventRows || [];
-      announcements = announcementRows || [];
     } catch (err) {
       error = err.message || 'Could not load platform data.';
     } finally {
@@ -92,27 +88,6 @@
     finally { busyUserId = null; }
   }
 
-  async function createAnnouncement(event) {
-    event.preventDefault();
-    error = '';
-    try {
-      await request('/platform/announcements', { method: 'POST', body: JSON.stringify(announcementForm) });
-      announcementForm = { title: '', body: '', is_published: false };
-      await load();
-    } catch (err) { error = err.message || 'Could not create announcement.'; }
-  }
-
-  async function toggleAnnouncement(item) {
-    error = '';
-    try {
-      await request('/platform/announcements/' + item.id, {
-        method: 'PATCH',
-        body: JSON.stringify({ is_published: !item.is_published })
-      });
-      await load();
-    } catch (err) { error = err.message || 'Could not update announcement.'; }
-  }
-
   const dateLabel = value => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   const money = value => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(Number(value) || 0);
 
@@ -144,7 +119,7 @@
       <article class="metric-card"><div class="metric-top"><span>Suspended businesses</span><span class="metric-icon orange">!</span></div><strong>{overview?.suspended_businesses ?? 0}</strong><small>Businesses restricted by platform status</small></article>
       <article class="metric-card"><div class="metric-top"><span>Open support tickets</span><span class="metric-icon violet">?</span></div><strong>{overview?.open_support_tickets ?? 0}</strong><small>Tickets awaiting resolution</small></article>
       <article class="metric-card"><div class="metric-top"><span>Failed security events</span><span class="metric-icon orange">⌁</span></div><strong>{overview?.failed_security_events ?? 0}</strong><small>Recorded events with failure status</small></article>
-      <article class="metric-card"><div class="metric-top"><span>Published announcements</span><span class="metric-icon blue">▣</span></div><strong>{overview?.published_announcements ?? 0}</strong><small>Visible platform notices</small></article>
+      
       <article class="metric-card"><div class="metric-top"><span>Database health</span><span class="metric-icon green">✓</span></div><strong>{overview?.database_status === 'ok' ? 'Healthy' : 'Check'}</strong><small>API database connectivity check</small></article>
       <article class="metric-card"><div class="metric-top"><span>Database latency</span><span class="metric-icon blue">⌁</span></div><strong>{overview?.database_latency_ms ?? 0} ms</strong><small>Latest database ping</small></article>
       <article class="metric-card"><div class="metric-top"><span>API uptime</span><span class="metric-icon green">◷</span></div><strong>{Math.floor((overview?.api_uptime_seconds ?? 0) / 3600)}h</strong><small>Time since API process started</small></article>
@@ -236,23 +211,7 @@
       {:else}<div class="empty-state small"><strong>No security events recorded yet</strong></div>{/if}
     </section>
 
-    <section class="panel platform-users-panel">
-      <div class="panel-heading"><div><h3>Platform announcements</h3><p>Publish notices for Inventra businesses</p></div></div>
-      <form class="platform-announcement-form" onsubmit={createAnnouncement}>
-        <input bind:value={announcementForm.title} maxlength="160" placeholder="Announcement title" required />
-        <textarea bind:value={announcementForm.body} maxlength="5000" rows="3" placeholder="Write the announcement" required></textarea>
-        <label><input type="checkbox" bind:checked={announcementForm.is_published} /> Publish immediately</label>
-        <button class="btn" type="submit">Create announcement</button>
-      </form>
-      {#if announcements.length}
-        <div class="table-wrap"><table>
-          <thead><tr><th>Title</th><th>Message</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>{#each announcements as item}
-            <tr><td class="strong">{item.title}</td><td>{item.body}</td><td>{item.is_published ? 'Published' : 'Draft'}</td><td><button class="btn compact" onclick={() => toggleAnnouncement(item)}>{item.is_published ? 'Unpublish' : 'Publish'}</button></td></tr>
-          {/each}</tbody>
-        </table></div>
-      {:else}<div class="empty-state small"><strong>No announcements created</strong></div>{/if}
-    </section>
+
 <p class="platform-admin-note">Platform controls are restricted to server-authorized administrators. Deactivating an account revokes its active sessions immediately.</p>
   {/if}
 </section>
