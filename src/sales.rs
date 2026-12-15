@@ -541,6 +541,9 @@ pub async fn pos_list_sales(
     Authed(me): Authed,
     Extension(branch): Extension<crate::pos_sso::PosBranch>,
 ) -> ApiResult<Response> {
+    if !matches!(me.role.as_str(), "owner" | "manager") {
+        return Err(err(403, "only a business owner or manager can view branch sales history"));
+    }
     let mut rows: Vec<Sale> = sqlx::query_as(&format!(
         "SELECT {SALE_COLS} FROM sales
          WHERE tenant_id = $1 AND branch_id = $2
