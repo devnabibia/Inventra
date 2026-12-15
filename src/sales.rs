@@ -465,6 +465,9 @@ pub async fn pos_create_sale(
     Js(mut input): Js<SaleIn>,
 ) -> ApiResult<Response> {
     input.branch_id = branch.0;
+    if input.discount_cents > 0 && !matches!(me.role.as_str(), "owner" | "manager") {
+        return Err(err(403, "only a business owner or manager can apply a POS discount"));
+    }
     if let Some(payments) = input.payments.as_ref() {
         for payment in payments {
             let method = payment.method.trim().to_lowercase();
