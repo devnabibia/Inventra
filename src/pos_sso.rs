@@ -1,6 +1,6 @@
 //! Short-lived POS launch credentials. The raw handoff code is returned once;
 //! only its SHA-256 hash is persisted. Exchange is a separate server-to-server step.
-use crate::auth::{Authed, Identity};
+use crate::auth::Authed;
 use crate::error::{err, ApiResult};
 use crate::state::AppState;
 use crate::util::{random_hex, reply, token_hash};
