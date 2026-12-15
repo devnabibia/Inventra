@@ -94,6 +94,28 @@ pub fn router(st: AppState) -> Router {
             "/platform/users/{userID}/status",
             patch(auth::platform_admin_set_user_status).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
         )
+        .route(
+            "/platform/support-tickets",
+            get(auth::platform_admin_support_tickets).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
+        )
+        .route(
+            "/platform/support-tickets/{id}",
+            patch(auth::platform_admin_set_support_ticket_status).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
+        )
+        .route(
+            "/platform/security-events",
+            get(auth::platform_admin_security_events).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
+        )
+        .route(
+            "/platform/announcements",
+            get(auth::platform_admin_announcements)
+                .post(auth::platform_admin_create_announcement)
+                .route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
+        )
+        .route(
+            "/platform/announcements/{id}",
+            patch(auth::platform_admin_set_announcement_status).route_layer(from_fn_with_state(st.clone(), mw::platform_admin)),
+        )
         // ---- audit and team
         .route("/audit", get(auth::list_audit_events).route_layer(om()))
         .route(
