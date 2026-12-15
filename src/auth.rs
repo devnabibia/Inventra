@@ -848,6 +848,10 @@ pub async fn platform_admin_overview(State(st): State<AppState>) -> ApiResult<Re
     let users = count("SELECT COUNT(*) FROM users").await?;
     let active = count("SELECT COUNT(*) FROM users WHERE is_active = 1").await?;
     let memberships = count("SELECT COUNT(*) FROM memberships").await?;
+    let health_started = std::time::Instant::now();
+    sqlx::query("SELECT 1").execute(&st.db).await?;
+    let database_latency_ms = health_started.elapsed().as_millis() as u64;
+    let api_uptime_seconds = st.started.elapsed().as_secs();
     let active_subscriptions: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM platform_subscriptions WHERE lower(status) = 'active'"
     ).fetch_one(&st.db).await?;
@@ -880,7 +884,9 @@ pub async fn platform_admin_overview(State(st): State<AppState>) -> ApiResult<Re
             "published_announcements": published_announcements,
             "suspended_businesses": suspended_businesses,
             "failed_security_events": failed_security_events,
-            "database_status": "ok"
+            "database_status": "ok",
+            "database_latency_ms": database_latency_ms,
+            "api_uptime_seconds": api_uptime_seconds
         }),
     ))
 }
