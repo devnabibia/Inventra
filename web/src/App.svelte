@@ -80,6 +80,7 @@
   let summary = { totals: { orders: 0, revenue: 0, profit: 0, avg_order_value: 0 }, series: [] };
   let lowStock = [];
   let topProducts = [];
+  let announcements = [];
   let teamMembers = [];
   let auditEvents = [];
   let sessions = [];
@@ -332,11 +333,11 @@
     loading = true;
     error = '';
     try {
-      const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows, customerRows] = await Promise.all([
+      const [branchRows, productRows, stockRows, saleRows, salesSummary, lowRows, topRows, customerRows, announcementRows] = await Promise.all([
         api('/branches'), api('/products?limit=500'), api('/stock?limit=500'),
         api('/sales?limit=100'), api('/reports/sales-summary?group_by=day'),
         api('/reports/low-stock'), api('/reports/top-products?by=revenue&limit=5'),
-        api('/customers?limit=100')
+        api('/customers?limit=100'), api('/announcements')
       ]);
       branches = branchRows || [];
       products = productRows || [];
@@ -346,6 +347,7 @@
       lowStock = lowRows || [];
       topProducts = topRows || [];
       customers = customerRows || [];
+      announcements = announcementRows || [];
       if (!stockForm.branch_id && branches.length) stockForm.branch_id = String(branches[0].id);
       if (!stockForm.product_id && products.length) stockForm.product_id = String(products[0].id);
       if (!transferForm.from_branch_id && branches.length) transferForm.from_branch_id = String(branches[0].id);
@@ -1348,6 +1350,14 @@
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
         {#if notice}<div class="alert success">{notice}<button onclick={() => notice = ''}>×</button></div>{/if}
+        {#if view !== 'platform' && announcements.length}
+          <section class="panel" aria-label="Platform announcements">
+            <div class="panel-heading"><div><h3>Platform announcements</h3><p>Updates from Nabibia Systems</p></div></div>
+            {#each announcements as announcement}
+              <article class="announcement-item"><strong>{announcement.title}</strong><p>{announcement.body}</p><small>{dateLabel(announcement.created_at)}</small></article>
+            {/each}
+          </section>
+        {/if}
         {#if view === 'platform' && isPlatformAdmin}
           <PlatformAdmin apiBase={API_BASE} {token} />
         {:else if view === 'overview'}
