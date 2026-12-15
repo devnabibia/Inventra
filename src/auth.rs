@@ -935,6 +935,32 @@ pub async fn platform_admin_users(State(st): State<AppState>) -> ApiResult<Respo
 }
 
 #[derive(Serialize, FromRow)]
+struct PlatformSubscription {
+    id: i64,
+    tenant_id: i64,
+    business_name: Option<String>,
+    plan_slug: String,
+    status: String,
+    amount_kes: i64,
+    starts_at: Option<String>,
+    renews_at: Option<String>,
+    created_at: String,
+}
+
+pub async fn platform_admin_subscriptions(State(st): State<AppState>) -> ApiResult<Response> {
+    let rows: Vec<PlatformSubscription> = sqlx::query_as(
+        "SELECT s.id, s.tenant_id, t.name AS business_name, s.plan_slug,
+                s.status, s.amount_kes, s.starts_at, s.renews_at, s.created_at
+         FROM platform_subscriptions s
+         LEFT JOIN tenants t ON t.id = s.tenant_id
+         ORDER BY s.id DESC LIMIT 100"
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(reply(200, rows))
+}
+
+#[derive(Serialize, FromRow)]
 struct PlatformSupportTicket {
     id: i64,
     tenant_id: i64,
