@@ -110,8 +110,8 @@ pub struct StkIn {
 pub async fn start_mpesa_stk(
     State(st): State<AppState>,
     Authed(me): Authed,
-    Js(input): Js<StkIn>,
     pos_branch: Option<Extension<crate::pos_sso::PosBranch>>,
+    Js(input): Js<StkIn>,
 ) -> ApiResult<Response> {
     let branch_id = pos_branch.map(|Extension(branch)| branch.0);
     let cents = to_cents(input.amount);
@@ -333,8 +333,8 @@ pub struct CardIn {
 pub async fn start_card_checkout(
     State(st): State<AppState>,
     Authed(me): Authed,
-    Js(input): Js<CardIn>,
     pos_branch: Option<Extension<crate::pos_sso::PosBranch>>,
+    Js(input): Js<CardIn>,
 ) -> ApiResult<Response> {
     let branch_id = pos_branch.map(|Extension(branch)| branch.0);
     let s = &st.cfg.stripe;
