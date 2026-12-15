@@ -934,6 +934,167 @@ pub async fn platform_admin_users(State(st): State<AppState>) -> ApiResult<Respo
     Ok(reply(200, rows))
 }
 
+#[derive(Serialize, FromRow)]
+struct PlatformSupportTicket {
+    id: i64,
+    tenant_id: i64,
+    business_name: Option<String>,
+    user_id: Option<i64>,
+    user_email: Option<String>,
+    subject: String,
+    message: String,
+    status: String,
+    created_at: String,
+    updated_at: Option<String>,
+}
+
+pub async fn platform_admin_support_tickets(State(st): State<AppState>) -> ApiResult<Response> {
+    let rows: Vec<PlatformSupportTicket> = sqlx::query_as(
+        "SELECT st.id, st.tenant_id, t.name AS business_name, st.user_id,
+                u.email AS user_email, st.subject, st.message, st.status,
+                st.created_at, st.updated_at
+         FROM support_tickets st
+         LEFT JOIN tenants t ON t.id = st.tenant_id
+         LEFT JOIN users u ON u.id = st.user_id
+         ORDER BY st.id DESC LIMIT 100"
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(reply(200, rows))
+}
+
+#[derive(Serialize, FromRow)]
+struct PlatformSecurityEvent {
+    id: i64,
+    email: String,
+    event_type: String,
+    ip_address: Option<String>,
+    created_at: String,
+}
+
+pub async fn platform_admin_security_events(State(st): State<AppState>) -> ApiResult<Response> {
+    let rows: Vec<PlatformSecurityEvent> = sqlx::query_as(
+        "SELECT id, email, event_type, ip_address, created_at
+         FROM platform_security_events ORDER BY id DESC LIMIT 100"
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(reply(200, rows))
+}
+
+#[derive(Serialize, FromRow)]
+struct PlatformAnnouncement {
+    id: i64,
+    title: String,
+    body: String,
+    is_published: bool,
+    created_at: String,
+    updated_at: Option<String>,
+}
+
+pub async fn platform_admin_announcements(State(st): State<AppState>) -> ApiResult<Response> {
+    let rows: Vec<PlatformAnnouncement> = sqlx::query_as(
+        "SELECT id, title, body, (is_published = 1) AS is_published, created_at, updated_at
+         FROM platform_announcements ORDER BY id DESC LIMIT 100"
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(reply(200, rows))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlatformAnnouncementIn {
+    title: String,
+    body: String,
+    is_published: Option<bool>,
+}
+
+pub async fn platform_admin_create_announcement(
+    State(st): State<AppState>,
+    Js(input): Js<PlatformAnnouncementIn>,
+) -> ApiResult<Response> {
+    let title = input.title.trim();
+    let body = input.body.trim();
+    if title.is_empty() || title.len() > 160 || body.is_empty() || body.len() > 5000 {
+        return Err(err(422, "announcement title and body are required (160 and 5000 character limits)"));
+    }
+    let now = now_ts();
+    let row: PlatformAnnouncement = sqlx::query_as(
+        "INSERT INTO platform_announcements(title, body, is_published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $4)
+         RETURNING id, title, body, (is_published = 1) AS is_published, created_at, updated_at"
+    )
+    .bind(title)
+    .bind(body)
+    .bind(bool_int(input.is_published.unwrap_or(false)))
+    .bind(now)
+    .fetch_one(&st.db)
+    .await?;
+    Ok(reply(201, row))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlatformAnnouncementStatusIn {
+    is_published: Option<bool>,
+}
+
+pub async fn platform_admin_set_announcement_status(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Js(input): Js<PlatformAnnouncementStatusIn>,
+) -> ApiResult<Response> {
+    let id = id.parse::<i64>().ok().filter(|value| *value > 0)
+        .ok_or_else(|| err(400, "a valid announcement ID is required"))?;
+    let published = input.is_published.ok_or_else(|| err(422, "is_published must be true or false"))?;
+    let row: PlatformAnnouncement = sqlx::query_as(
+        "UPDATE platform_announcements SET is_published = $1, updated_at = $2
+         WHERE id = $3
+         RETURNING id, title, body, (is_published = 1) AS is_published, created_at, updated_at"
+    )
+    .bind(bool_int(published))
+    .bind(now_ts())
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| err(404, "announcement not found"))?;
+    Ok(reply(200, row))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlatformSupportTicketStatusIn {
+    status: String,
+}
+
+pub async fn platform_admin_set_support_ticket_status(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Js(input): Js<PlatformSupportTicketStatusIn>,
+) -> ApiResult<Response> {
+    let id = id.parse::<i64>().ok().filter(|value| *value > 0)
+        .ok_or_else(|| err(400, "a valid support ticket ID is required"))?;
+    let status = input.status.trim().to_lowercase();
+    if !matches!(status.as_str(), "open" | "in_progress" | "resolved" | "closed") {
+        return Err(err(422, "status must be open, in_progress, resolved or closed"));
+    }
+    let updated_at = now_ts();
+    let result = sqlx::query(
+        "UPDATE support_tickets SET status = $1, updated_at = $2 WHERE id = $3"
+    )
+    .bind(&status)
+    .bind(updated_at)
+    .bind(id)
+    .execute(&st.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(err(404, "support ticket not found"));
+    }
+    Ok(reply(200, json!({ "id": id, "status": status })))
+}
+
+
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct UserStatusIn {
