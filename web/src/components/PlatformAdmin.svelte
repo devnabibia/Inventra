@@ -7,6 +7,10 @@
   let overview = null;
   let businesses = [];
   let users = [];
+  let supportTickets = [];
+  let securityEvents = [];
+  let announcements = [];
+  let announcementForm = { title: '', body: '', is_published: false };
   let loading = true;
   let error = '';
   let busyUserId = null;
@@ -35,14 +39,20 @@
     loading = true;
     error = '';
     try {
-      const [summary, businessRows, userRows] = await Promise.all([
+      const [summary, businessRows, userRows, ticketRows, eventRows, announcementRows] = await Promise.all([
         request('/platform/overview'),
         request('/platform/businesses'),
-        request('/platform/users')
+        request('/platform/users'),
+        request('/platform/support-tickets'),
+        request('/platform/security-events'),
+        request('/platform/announcements')
       ]);
       overview = summary;
       businesses = businessRows || [];
       users = userRows || [];
+      supportTickets = ticketRows || [];
+      securityEvents = eventRows || [];
+      announcements = announcementRows || [];
     } catch (err) {
       error = err.message || 'Could not load platform data.';
     } finally {
@@ -67,6 +77,37 @@
     } finally {
       busyUserId = null;
     }
+  }
+
+  async function updateTicketStatus(ticket, status) {
+    busyUserId = 'ticket-' + ticket.id;
+    error = '';
+    try {
+      await request('/platform/support-tickets/' + ticket.id, { method: 'PATCH', body: JSON.stringify({ status }) });
+      await load();
+    } catch (err) { error = err.message || 'Could not update support ticket.'; }
+    finally { busyUserId = null; }
+  }
+
+  async function createAnnouncement(event) {
+    event.preventDefault();
+    error = '';
+    try {
+      await request('/platform/announcements', { method: 'POST', body: JSON.stringify(announcementForm) });
+      announcementForm = { title: '', body: '', is_published: false };
+      await load();
+    } catch (err) { error = err.message || 'Could not create announcement.'; }
+  }
+
+  async function toggleAnnouncement(item) {
+    error = '';
+    try {
+      await request('/platform/announcements/' + item.id, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_published: !item.is_published })
+      });
+      await load();
+    } catch (err) { error = err.message || 'Could not update announcement.'; }
   }
 
   const dateLabel = value => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
@@ -144,6 +185,53 @@
         <div class="empty-state small"><strong>No users match this search</strong><p>Try another name or email address.</p></div>
       {/if}
     </section>
-    <p class="platform-admin-note">Platform controls are restricted to server-authorized administrators. Deactivating an account revokes its active sessions immediately.</p>
+        <section class="panel platform-business-panel">
+      <div class="panel-heading"><div><h3>Support tickets</h3><p>{supportTickets.length} latest support requests</p></div></div>
+      {#if supportTickets.length}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Business / requester</th><th>Subject</th><th>Message</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>{#each supportTickets as ticket}
+            <tr>
+              <td>{ticket.business_name || ('Business #' + ticket.tenant_id)}<small class="sub-cell">{ticket.user_email || 'Unknown requester'}</small></td>
+              <td class="strong">{ticket.subject}</td>
+              <td>{ticket.message}</td>
+              <td><span class="status-pill">{ticket.status}</span></td>
+              <td><button class="btn compact" disabled={busyUserId === 'ticket-' + ticket.id} onclick={() => updateTicketStatus(ticket, ticket.status === 'closed' || ticket.status === 'resolved' ? 'open' : 'resolved')}>{ticket.status === 'closed' || ticket.status === 'resolved' ? 'Reopen' : 'Resolve'}</button></td>
+            </tr>
+          {/each}</tbody>
+        </table></div>
+      {:else}<div class="empty-state small"><strong>No support tickets</strong></div>{/if}
+    </section>
+
+    <section class="panel platform-users-panel">
+      <div class="panel-heading"><div><h3>Security events</h3><p>Recent authentication and security activity</p></div></div>
+      {#if securityEvents.length}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Email</th><th>Event</th><th>IP address</th><th>Date</th></tr></thead>
+          <tbody>{#each securityEvents as event}
+            <tr><td class="strong">{event.email}</td><td>{event.event_type}</td><td>{event.ip_address || '—'}</td><td>{dateLabel(event.created_at)}</td></tr>
+          {/each}</tbody>
+        </table></div>
+      {:else}<div class="empty-state small"><strong>No security events recorded yet</strong></div>{/if}
+    </section>
+
+    <section class="panel platform-users-panel">
+      <div class="panel-heading"><div><h3>Platform announcements</h3><p>Publish notices for Inventra businesses</p></div></div>
+      <form class="platform-announcement-form" onsubmit={createAnnouncement}>
+        <input bind:value={announcementForm.title} maxlength="160" placeholder="Announcement title" required />
+        <textarea bind:value={announcementForm.body} maxlength="5000" rows="3" placeholder="Write the announcement" required></textarea>
+        <label><input type="checkbox" bind:checked={announcementForm.is_published} /> Publish immediately</label>
+        <button class="btn" type="submit">Create announcement</button>
+      </form>
+      {#if announcements.length}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Title</th><th>Message</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>{#each announcements as item}
+            <tr><td class="strong">{item.title}</td><td>{item.body}</td><td>{item.is_published ? 'Published' : 'Draft'}</td><td><button class="btn compact" onclick={() => toggleAnnouncement(item)}>{item.is_published ? 'Unpublish' : 'Publish'}</button></td></tr>
+          {/each}</tbody>
+        </table></div>
+      {:else}<div class="empty-state small"><strong>No announcements created</strong></div>{/if}
+    </section>
+<p class="platform-admin-note">Platform controls are restricted to server-authorized administrators. Deactivating an account revokes its active sessions immediately.</p>
   {/if}
 </section>
