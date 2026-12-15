@@ -256,8 +256,22 @@ pub struct LoginIn {
     tenant_id: i64,
 }
 
+async fn record_platform_security_event(st: &AppState, email: &str, event_type: &str, ip: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO platform_security_events(email, event_type, ip_address, created_at)
+         VALUES ($1, $2, $3, $4)"
+    )
+    .bind(email)
+    .bind(event_type)
+    .bind(ip)
+    .bind(now_ts())
+    .execute(&st.db)
+    .await;
+}
+
 pub async fn login(State(st): State<AppState>, ip: ClientIp, Js(input): Js<LoginIn>) -> ApiResult<Response> {
     if !allow_auth_attempt(&st, &ip.0, 10) {
+        record_platform_security_event(&st, input.email.trim(), "login_rate_limited", &ip.0).await;
         return Err(err(429, "too many login attempts; try again later"));
     }
     let email = input.email.trim().to_lowercase();
@@ -270,9 +284,11 @@ pub async fn login(State(st): State<AppState>, ip: ClientIp, Js(input): Js<Login
     .fetch_optional(&st.db)
     .await?;
     let Some((user_id, password_hash, full_name, active)) = user else {
+        record_platform_security_event(&st, &email, "login_failed", &ip.0).await;
         return Err(invalid());
     };
     if active != 1 || !verify_password(password_hash, input.password).await {
+        record_platform_security_event(&st, &email, "login_failed", &ip.0).await;
         return Err(invalid());
     }
 
@@ -293,6 +309,7 @@ pub async fn login(State(st): State<AppState>, ip: ClientIp, Js(input): Js<Login
         .await?
     };
     let Some((tenant_id, role)) = membership else {
+        record_platform_security_event(&st, &email, "login_membership_failed", &ip.0).await;
         return Err(err(403, "user has no active business membership"));
     };
 
