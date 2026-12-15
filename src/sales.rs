@@ -532,6 +532,26 @@ pub async fn sale_by_idempotency_key(
     Ok(reply(200, get_sale_db(&st.db, sale_id, me.tenant_id).await?))
 }
 
+/// Lists only the current POS credential's branch sales for the checkout-side history panel.
+pub async fn pos_list_sales(
+    State(st): State<AppState>,
+    Authed(me): Authed,
+    Extension(branch): Extension<crate::pos_sso::PosBranch>,
+) -> ApiResult<Response> {
+    let mut rows: Vec<Sale> = sqlx::query_as(&format!(
+        "SELECT {SALE_COLS} FROM sales
+         WHERE tenant_id = $1 AND branch_id = $2
+         ORDER BY id DESC LIMIT 50"
+    ))
+    .bind(me.tenant_id)
+    .bind(branch.0)
+    .fetch_all(&st.db)
+    .await?;
+    let mut conn = st.db.acquire().await?;
+    attach_details(&mut conn, me.tenant_id, &mut rows).await?;
+    Ok(reply(200, rows))
+}
+
 pub async fn list_sales(State(st): State<AppState>, Authed(me): Authed, mut p: Params) -> ApiResult<Response> {
     let branch_id = p.id("branch_id");
     let status = p.enum_("status", "", &["completed", "voided"]);
