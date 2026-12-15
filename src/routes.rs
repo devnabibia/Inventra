@@ -69,6 +69,7 @@ pub fn router(st: AppState) -> Router {
         .route("/auth/switch", post(auth::switch_membership))
         .route("/integrations/pos/handoff", post(pos_sso::issue_handoff))
         .route("/integrations/pos/exchange", post(pos_sso::exchange_handoff))
+        .route("/integrations/pos/me", get(pos_sso::pos_me))
         // ---- platform administration
         .route(
             "/platform/me",
