@@ -454,6 +454,49 @@ pub async fn create_sale(
     }
 }
 
+
+/// POS-only checkout. Branch context is taken from the validated scoped token,
+/// not from browser input. All stock, pricing, tax and sale writes remain here.
+pub async fn pos_create_sale(
+    State(st): State<AppState>,
+    Authed(me): Authed,
+    Extension(branch): Extension<crate::pos_sso::PosBranch>,
+    headers: HeaderMap,
+    Js(mut input): Js<SaleIn>,
+) -> ApiResult<Response> {
+    input.branch_id = branch.0;
+    let key = headers.get("idempotency-key")
+        .and_then(|v| v.to_str().ok()).map(str::trim).unwrap_or_default().to_string();
+    if key.len() > 128 {
+        return Err(err(422, "Idempotency-Key must be at most 128 characters"));
+    }
+    if input.items.as_deref().unwrap_or_default().is_empty() {
+        return Err(err(422, "items must contain at least one line"));
+    }
+    let hash = request_hash(&input);
+    if !key.is_empty() {
+        if let Some(existing) = idempotent_sale(&st.db, me.tenant_id, &key, &hash).await? {
+            if existing.branch_id != branch.0 {
+                return Err(err(404, "sale not found"));
+            }
+            return Ok(reply(200, existing));
+        }
+    }
+    match create_sale_tx(&st, &me, &input, &key, &hash).await {
+        Ok(sale_id) => Ok(reply(201, get_sale_db(&st.db, sale_id, me.tenant_id).await?)),
+        Err(e) => {
+            if !key.is_empty() {
+                if let Some(existing) = idempotent_sale(&st.db, me.tenant_id, &key, &hash).await? {
+                    if existing.branch_id == branch.0 {
+                        return Ok(reply(200, existing));
+                    }
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
 pub async fn sale_by_idempotency_key(
     State(st): State<AppState>,
     Authed(me): Authed,
