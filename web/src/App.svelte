@@ -8,8 +8,8 @@
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const POS_APP_URL = (import.meta.env.VITE_POS_APP_URL || 'https://point-of-sale-ji8k.onrender.com').replace(/\/$/, '');
-  const POS_APP_ORIGIN = new URL(POS_APP_URL).origin;
   let posFrame;
+  let posFrameUrl = '';
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
   const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   // Business-day calculations must use the device's local calendar, not UTC.
@@ -164,6 +164,25 @@
     { id: 'sessions', label: 'Sessions', icon: '⌁' },
     { id: 'reports', label: 'Reports', icon: '▥' }
   ];
+
+
+  async function launchPos() {
+    error = ''; notice = '';
+    if (!posBranchId) { error = 'Select a branch before opening Point of Sale.'; return; }
+    busy = true;
+    try {
+      const handoff = await api('/integrations/pos/handoff', {
+        method: 'POST',
+        body: JSON.stringify({ branch_id: Number(posBranchId) })
+      });
+      posFrameUrl = `${POS_APP_URL}#pos_code=${encodeURIComponent(handoff.handoff_code)}`;
+      view = 'pos';
+    } catch (err) {
+      error = err.message;
+    } finally {
+      busy = false;
+    }
+  }
 
   async function downloadCSV(resource) {
     error = '';
@@ -1287,7 +1306,7 @@
       <div class="workspace-label">WORKSPACE</div>
       <nav>
         {#each nav.filter(item => item.id !== 'team' || user?.role === 'owner').filter(item => item.id !== 'activity' || ['owner', 'manager'].includes(user?.role)).filter(item => item.id !== 'platform' || isPlatformAdmin) as item}
-          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
+          <button class:active={view === item.id} class="nav-link" aria-current={view === item.id ? 'page' : undefined} title={item.label} onclick={() => { if (item.id === 'pos') { launchPos(); return; } view = item.id; error = ''; if (item.id === 'team') loadTeam(); if (item.id === 'activity') loadAudit(); if (item.id === 'sessions') loadSessions(); if (item.id === 'purchasing') loadPurchasing(); if (item.id === 'stocktakes') loadStocktakes(); if (item.id === 'finance') loadFinance(); }}><span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{item.label}</span>{#if (item.id === 'stock' || item.id === 'alerts') && lowStock.length}<span class="nav-count" aria-label={`${lowStock.length} low-stock alerts`}>{lowStock.length}</span>{/if}</button>
         {/each}
         <button class="nav-link signout-nav-link" type="button" onclick={logout} disabled={busy} title="Sign out">
           <span class="nav-icon" aria-hidden="true">↪</span><span class="nav-label">Sign out</span>
@@ -1563,8 +1582,7 @@
             <iframe
               bind:this={posFrame}
               title="Inventra Point of Sale"
-              src={POS_APP_URL}
-              onload={() => posFrame?.contentWindow?.postMessage({ type: 'INVENTRA_AUTH', token }, POS_APP_ORIGIN)}
+              src={posFrameUrl || 'about:blank'}
               class="rust-pos-frame"
               allow="camera"
               referrerpolicy="strict-origin-when-cross-origin"
