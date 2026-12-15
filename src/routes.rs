@@ -70,6 +70,7 @@ pub fn router(st: AppState) -> Router {
         .route("/integrations/pos/handoff", post(pos_sso::issue_handoff))
         .route("/integrations/pos/exchange", post(pos_sso::exchange_handoff))
         .route("/integrations/pos/me", get(pos_sso::pos_me))
+        .route("/integrations/pos/payments/config", get(payments::payment_configuration))
         .route("/integrations/pos/payments/mpesa", post(payments::start_mpesa_stk))
         .route("/integrations/pos/payments/{id}", get(payments::get_payment_intent))
         // ---- platform administration
