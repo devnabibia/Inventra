@@ -29,7 +29,9 @@ pub async fn payment_configuration(State(st): State<AppState>) -> ApiResult<Resp
     ]
     .iter()
     .any(|v| v.is_empty())
-        && m.callback_base_url.starts_with("https://");
+        && m.callback_base_url.starts_with("https://")
+        && m.callback_token.len() >= 32
+        && matches!(m.transaction_type.as_str(), "CustomerPayBillOnline" | "CustomerBuyGoodsOnline");
     let card = ![&s.secret_key, &s.webhook_secret, &s.success_url, &s.cancel_url]
         .iter()
         .any(|v| v.is_empty());
