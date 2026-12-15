@@ -8,7 +8,7 @@ button{cursor:pointer}
 button:disabled{opacity:.55;cursor:not-allowed}
 a{color:inherit;text-decoration:none}
 .brand{display:flex;align-items:center;gap:11px;font:800 21px Manrope,sans-serif;letter-spacing:-1px;color:#19263a}
-.brand-mark{width:35px;height:35px;display:grid;place-items:center;border-radius:11px;background:#315efb;color:white;font:800 19px Manrope;box-shadow:0 6px 14px #315efb38}
+.brand-mark{width:35px;height:35px;display:block;flex:none;object-fit:contain;border-radius:11px;box-shadow:0 6px 14px rgba(16,36,61,.18)}
 .brand-accent{color:#315efb}
 .eyebrow{font-size:10px;font-weight:700;letter-spacing:1.6px;color:#8190a5}
 .muted{color:var(--muted);font-size:13px;line-height:1.6}
