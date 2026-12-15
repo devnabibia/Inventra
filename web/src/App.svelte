@@ -168,12 +168,22 @@
 
   async function launchPos() {
     error = ''; notice = '';
-    if (!posBranchId) { error = 'Select a branch before opening Point of Sale.'; return; }
     busy = true;
     try {
+      // Refresh branch access at launch so a slow initial load cannot block POS.
+      const latestBranches = await api('/branches');
+      branches = latestBranches || [];
+      const activeBranches = branches.filter(branch => branch.is_active !== false && branch.is_active !== 0);
+      const selectedBranch = activeBranches.find(branch => String(branch.id) === String(posBranchId)) || activeBranches[0];
+      if (!selectedBranch) {
+        posBranchId = '';
+        error = 'No active branch is available. Create or activate a branch, then open Point of Sale.';
+        return;
+      }
+      posBranchId = String(selectedBranch.id);
       const handoff = await api('/integrations/pos/handoff', {
         method: 'POST',
-        body: JSON.stringify({ branch_id: Number(posBranchId) })
+        body: JSON.stringify({ branch_id: Number(selectedBranch.id) })
       });
       posFrameUrl = `${POS_APP_URL}#pos_code=${encodeURIComponent(handoff.handoff_code)}`;
       view = 'pos';
@@ -342,7 +352,10 @@
       if (!transferForm.to_branch_id && branches.length > 1) transferForm.to_branch_id = String(branches[1].id);
       if (!transferForm.product_id && products.length) transferForm.product_id = String(products[0].id);
       if (!saleForm.branch_id && branches.length) saleForm.branch_id = String(branches[0].id);
-      if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
+      if (!posBranchId || !branches.some(branch => String(branch.id) === String(posBranchId) && branch.is_active !== false && branch.is_active !== 0)) {
+        const firstActiveBranch = branches.find(branch => branch.is_active !== false && branch.is_active !== 0);
+        posBranchId = firstActiveBranch ? String(firstActiveBranch.id) : '';
+      }
       if (!saleForm.product_id && products.length) saleForm.product_id = String(products[0].id);
       const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
       await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, branches, products, stock, sales, summary, lowStock, topProducts, customers });
@@ -357,7 +370,10 @@
           topProducts = snapshot.topProducts || []; customers = snapshot.customers || [];
           notice = 'Offline mode: showing the last saved catalogue and stock snapshot. New checkouts will wait for reconnection.';
           error = '';
-          if (!posBranchId && branches.length) posBranchId = String(branches[0].id);
+          if (!posBranchId || !branches.some(branch => String(branch.id) === String(posBranchId) && branch.is_active !== false && branch.is_active !== 0)) {
+            const firstActiveBranch = branches.find(branch => branch.is_active !== false && branch.is_active !== 0);
+            posBranchId = firstActiveBranch ? String(firstActiveBranch.id) : '';
+          }
         } else { error = err.message; }
       }
     } finally {
