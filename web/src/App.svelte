@@ -1326,7 +1326,7 @@
     <main class="main-area">
       <header class="topbar">
         <div class="crumb"><span>Business</span><b>/</b><strong>{nav.find(item => item.id === view)?.label || 'Overview'}</strong></div>
-        <div class="top-actions"><span class="live-dot"></span><span>System online</span>{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="icon-button" title="Refresh data" onclick={refreshData}>↻</button><button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
+        <div class="top-actions">{#if memberships.length > 1}<select class="workspace-switch" aria-label="Switch business" value={String(user?.tenant_id || '')} disabled={busy} onchange={switchWorkspace}>{#each memberships as membership}<option value={membership.tenant_id}>{membership.business_name} · {membership.role}</option>{/each}</select>{/if}<button class="signout-button topbar-signout" type="button" onclick={logout} disabled={busy}><span aria-hidden="true">↪</span> Sign out</button></div>
       </header>
       <div class="page-content">
         {#if error}<div class="alert error">{error}<button onclick={() => error = ''}>×</button></div>{/if}
