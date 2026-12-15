@@ -1,0 +1,14 @@
+# Rust build output
+/target/
+
+# Local environment and editor files
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+
+# Svelte/Vite frontend
+node_modules/
+dist/

@@ -1,0 +1,30 @@
+# Local development stack: PostgreSQL (schema applied from ./migrations on first start) + the API.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: inventra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inventra_dev}
+      POSTGRES_DB: inventra
+    volumes:
+      - inventra-pg:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventra -d inventra"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  inventra:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://inventra:${POSTGRES_PASSWORD:-inventra_dev}@db:5432/inventra?sslmode=disable
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    ports:
+      - "${PORT:-8080}:8080"
+
+volumes:
+  inventra-pg:

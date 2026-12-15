@@ -1,0 +1,30 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [master, main, "build/**", "rust-backend"]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests (database tests run in the PostgreSQL workflow)
+        run: cargo test --locked --lib
+      - name: Build release binary
+        run: cargo build --locked --release

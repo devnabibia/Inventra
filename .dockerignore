@@ -1,0 +1,8 @@
+target/
+.git/
+.github/
+web/
+docs/
+loadtest/
+.env
+.env.*
