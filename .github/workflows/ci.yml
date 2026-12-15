@@ -2,7 +2,7 @@ name: Rust CI
 
 on:
   push:
-    branches: [master, main, "build/**", "rust-backend"]
+    branches: [master, main, "build/**", "rust-backend", "feature/**"]
   pull_request:
     branches: [master, main]
 
