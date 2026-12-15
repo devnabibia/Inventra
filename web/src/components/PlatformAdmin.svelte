@@ -70,6 +70,7 @@
   }
 
   const dateLabel = value => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  const money = value => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(Number(value) || 0);
 
   onMount(load);
 </script>
@@ -77,9 +78,9 @@
 <section class="platform-admin">
   <div class="page-heading">
     <div>
-      <span class="eyebrow">NEXORA · PLATFORM CONTROL</span>
-      <h1>Platform administration</h1>
-      <p>Monitor every Inventra business and manage registered user access.</p>
+      <span class="eyebrow">NABIBIA SYSTEMS · RESTRICTED ACCESS</span>
+      <h1>Super Admin</h1>
+      <p>Monitor Inventra businesses, subscriptions, revenue, security and support.</p>
     </div>
     <button class="btn secondary" onclick={load} disabled={loading}>↻ {loading ? 'Refreshing…' : 'Refresh data'}</button>
   </div>
@@ -90,19 +91,26 @@
     <section class="panel platform-loading">Loading platform data…</section>
   {:else}
     <section class="metric-grid platform-metrics">
-      <article class="metric-card"><div class="metric-top"><span>Registered businesses</span><span class="metric-icon blue">⌂</span></div><strong>{overview?.businesses ?? 0}</strong><small>All workspaces on Inventra</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Registered businesses</span><span class="metric-icon blue">⌂</span></div><strong>{overview?.businesses ?? 0}</strong><small>All registered businesses</small></article>
       <article class="metric-card"><div class="metric-top"><span>Total users</span><span class="metric-icon violet">♙</span></div><strong>{overview?.users ?? 0}</strong><small>Registered accounts</small></article>
       <article class="metric-card"><div class="metric-top"><span>Active users</span><span class="metric-icon green">✓</span></div><strong>{overview?.active_users ?? 0}</strong><small>Accounts allowed to sign in</small></article>
       <article class="metric-card"><div class="metric-top"><span>Inactive users</span><span class="metric-icon orange">!</span></div><strong>{overview?.inactive_users ?? 0}</strong><small>Accounts currently disabled</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Active subscriptions</span><span class="metric-icon blue">↻</span></div><strong>{overview?.active_subscriptions ?? 0}</strong><small>Currently active plans</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Subscription revenue</span><span class="metric-icon green">KES</span></div><strong>{money(overview?.total_revenue_kes ?? 0)}</strong><small>Recorded paid subscription payments</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Suspended businesses</span><span class="metric-icon orange">!</span></div><strong>{overview?.suspended_businesses ?? 0}</strong><small>Businesses restricted by platform status</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Open support tickets</span><span class="metric-icon violet">?</span></div><strong>{overview?.open_support_tickets ?? 0}</strong><small>Tickets awaiting resolution</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Failed security events</span><span class="metric-icon orange">⌁</span></div><strong>{overview?.failed_security_events ?? 0}</strong><small>Recorded events with failure status</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Published announcements</span><span class="metric-icon blue">▣</span></div><strong>{overview?.published_announcements ?? 0}</strong><small>Visible platform notices</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Database health</span><span class="metric-icon green">✓</span></div><strong>{overview?.database_status === 'ok' ? 'Healthy' : 'Check'}</strong><small>API database connectivity check</small></article>
     </section>
 
     <section class="panel platform-business-panel">
       <div class="panel-heading">
-        <div><h3>All businesses</h3><p>{businesses.length} registered workspaces</p></div>
+        <div><h3>All businesses</h3><p>{businesses.length} registered businesses</p></div>
       </div>
       {#if businesses.length}
         <div class="table-wrap"><table>
-          <thead><tr><th>Business</th><th>Workspace ID</th><th>Members</th><th>Owners</th><th>Created</th></tr></thead>
+          <thead><tr><th>Business</th><th>Business ID</th><th>Members</th><th>Owners</th><th>Created</th></tr></thead>
           <tbody>{#each businesses as business}
             <tr><td class="strong">{business.name}<small class="sub-cell">{business.slug}</small></td><td>#{business.id}</td><td>{business.members}</td><td>{business.owners}</td><td>{dateLabel(business.created_at)}</td></tr>
           {/each}</tbody>
