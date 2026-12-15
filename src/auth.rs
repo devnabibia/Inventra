@@ -341,14 +341,35 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
     if token.len() != 64 {
         return Err(err(401, "invalid session"));
     }
+    let hash = token_hash(&token);
+    let mut tx = st.db.begin().await?;
+    let session: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT user_id, tenant_id FROM sessions WHERE token_hash = $1"
+    )
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((user_id, tenant_id)) = session else {
+        return Err(err(401, "invalid or expired session"));
+    };
     let n = sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
-        .bind(token_hash(&token))
-        .execute(&st.db)
+        .bind(&hash)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
     if n == 0 {
         return Err(err(401, "invalid or expired session"));
     }
+    sqlx::query(
+        "UPDATE pos_access_tokens SET revoked_at = $1
+         WHERE user_id = $2 AND tenant_id = $3 AND revoked_at IS NULL"
+    )
+    .bind(now_ts())
+    .bind(user_id)
+    .bind(tenant_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
