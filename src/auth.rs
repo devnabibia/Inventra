@@ -831,9 +831,40 @@ pub async fn platform_admin_overview(State(st): State<AppState>) -> ApiResult<Re
     let users = count("SELECT COUNT(*) FROM users").await?;
     let active = count("SELECT COUNT(*) FROM users WHERE is_active = 1").await?;
     let memberships = count("SELECT COUNT(*) FROM memberships").await?;
+    let active_subscriptions: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_subscriptions WHERE lower(status) = 'active'"
+    ).fetch_one(&st.db).await?;
+    let total_revenue_kes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_kes), 0)::BIGINT FROM platform_subscription_payments WHERE lower(status) = 'paid'"
+    ).fetch_one(&st.db).await?;
+    let open_support_tickets: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM support_tickets WHERE lower(status) NOT IN ('closed', 'resolved')"
+    ).fetch_one(&st.db).await?;
+    let published_announcements: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_announcements WHERE is_published = 1"
+    ).fetch_one(&st.db).await?;
+    let suspended_businesses: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_tenant_status WHERE lower(status) = 'suspended'"
+    ).fetch_one(&st.db).await?;
+    let failed_security_events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_security_events WHERE lower(event_type) LIKE '%fail%'"
+    ).fetch_one(&st.db).await?;
     Ok(reply(
         200,
-        json!({ "businesses": businesses, "users": users, "active_users": active, "inactive_users": users - active, "memberships": memberships }),
+        json!({
+            "businesses": businesses,
+            "users": users,
+            "active_users": active,
+            "inactive_users": users - active,
+            "memberships": memberships,
+            "active_subscriptions": active_subscriptions,
+            "total_revenue_kes": total_revenue_kes,
+            "open_support_tickets": open_support_tickets,
+            "published_announcements": published_announcements,
+            "suspended_businesses": suspended_businesses,
+            "failed_security_events": failed_security_events,
+            "database_status": "ok"
+        }),
     ))
 }
 
