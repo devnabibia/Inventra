@@ -78,8 +78,26 @@ fn is_public_path(path: &str) -> bool {
 
 /// Resolves the bearer session into an `Identity` request extension.
 pub async fn authenticate(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
-    if is_public_path(req.uri().path()) {
+    let path = req.uri().path();
+    if is_public_path(path) {
         return next.run(req).await;
+    }
+    // POS-scoped credentials are accepted only inside the POS integration
+    // namespace. Handoff issuance still requires the user's normal Inventra
+    // session, and the exchange endpoint remains protected by its service secret.
+    if path.starts_with("/integrations/pos/")
+        && path != "/integrations/pos/handoff"
+        && path != "/integrations/pos/exchange"
+    {
+        return match crate::pos_sso::identity_from_pos_headers(&st, req.headers()).await {
+            Ok((identity, branch)) => {
+                req.extensions_mut().insert(identity);
+                req.extensions_mut().insert(branch);
+                next.run(req).await
+            }
+            Err(ApiError::Status(..)) => err(401, "invalid or expired POS session").into_response(),
+            Err(other) => other.into_response(),
+        };
     }
     if bearer_token(req.headers()).is_none() {
         return err(401, "a valid bearer session is required").into_response();
