@@ -465,8 +465,21 @@ pub async fn pos_create_sale(
     Js(mut input): Js<SaleIn>,
 ) -> ApiResult<Response> {
     input.branch_id = branch.0;
-    if input.payments.as_ref().is_some_and(|payments| payments.iter().any(|payment| payment.method.trim().to_lowercase() != "cash")) {
-        return Err(err(422, "POS SSO currently accepts cash payments only; card and M-Pesa require a confirmed Inventra payment intent"));
+    if let Some(payments) = input.payments.as_ref() {
+        for payment in payments {
+            let method = payment.method.trim().to_lowercase();
+            if !matches!(method.as_str(), "cash" | "mpesa") {
+                return Err(err(422, "POS SSO accepts cash or confirmed M-Pesa payments"));
+            }
+            if method == "mpesa"
+                && !payment.reference.as_deref().unwrap_or("").starts_with("INVENTRA-PAY:")
+            {
+                return Err(err(422, "M-Pesa checkout requires a confirmed Inventra payment intent"));
+            }
+            if method == "cash" && payment.reference.is_some() {
+                return Err(err(422, "cash payments cannot include a provider payment reference"));
+            }
+        }
     }
     let key = headers.get("idempotency-key")
         .and_then(|v| v.to_str().ok()).map(str::trim).unwrap_or_default().to_string();
