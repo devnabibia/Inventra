@@ -102,6 +102,8 @@
       <article class="metric-card"><div class="metric-top"><span>Failed security events</span><span class="metric-icon orange">⌁</span></div><strong>{overview?.failed_security_events ?? 0}</strong><small>Recorded events with failure status</small></article>
       <article class="metric-card"><div class="metric-top"><span>Published announcements</span><span class="metric-icon blue">▣</span></div><strong>{overview?.published_announcements ?? 0}</strong><small>Visible platform notices</small></article>
       <article class="metric-card"><div class="metric-top"><span>Database health</span><span class="metric-icon green">✓</span></div><strong>{overview?.database_status === 'ok' ? 'Healthy' : 'Check'}</strong><small>API database connectivity check</small></article>
+      <article class="metric-card"><div class="metric-top"><span>Database latency</span><span class="metric-icon blue">⌁</span></div><strong>{overview?.database_latency_ms ?? 0} ms</strong><small>Latest database ping</small></article>
+      <article class="metric-card"><div class="metric-top"><span>API uptime</span><span class="metric-icon green">◷</span></div><strong>{Math.floor((overview?.api_uptime_seconds ?? 0) / 3600)}h</strong><small>Time since API process started</small></article>
     </section>
 
     <section class="panel platform-business-panel">
