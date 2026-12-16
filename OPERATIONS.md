@@ -16,10 +16,14 @@ The workflow fails clearly if either secret is missing. Backups are encrypted wi
 Download an encrypted artifact from the workflow run, then decrypt and restore it to a separate, empty recovery database first:
 
 ```bash
-gpg --output - touchin-postgres.dump.gz.gpg | gunzip | psql "$RECOVERY_DATABASE_URL"
+# Supply the backup-only passphrase from your password manager.
+echo "$BACKUP_ENCRYPTION_KEY" > backup-passphrase
+chmod 600 backup-passphrase
+gpg --batch --quiet --decrypt --passphrase-file backup-passphrase touchin-postgres.dump.gz.gpg | gunzip -c | psql --set ON_ERROR_STOP=1 "$RECOVERY_DATABASE_URL"
+rm -f backup-passphrase
 ```
 
-When prompted, enter the backup passphrase. Verify that the restored database contains the expected tenant, product, stock and sales records before considering the backup usable. Never test a restore against the live production database.
+Use a separate, empty recovery database and confirm the restore completed without SQL errors. Verify the expected tenant, product, stock and sales records before considering the backup usable. Never test a restore against the live production database. Keep the passphrase out of shell history and logs.
 
 **Important:** this workflow stores 30 days of encrypted backup artifacts in GitHub Actions. It is not a point-in-time recovery system. For stronger production resilience, enable provider-managed PostgreSQL point-in-time recovery as well and periodically test a restore. GitHub Actions scheduled runs can be delayed by GitHub; use the manual workflow run to validate setup immediately.
 
@@ -74,6 +78,3 @@ The script refuses known production hostnames unless `ALLOW_PRODUCTION_LOAD_TEST
 Run at 100, 250, 500 and 1,000 VUs before making a capacity claim. Record p50/p95/p99 latency, request rate, error rate, Render CPU/memory, instance count, database active connections, and pool usage count/duration. Afterward, verify database health and data integrity. A passing read-only test is necessary but not sufficient for checkout capacity: separately validate concurrent stock deduction, idempotent sale retries, tenant isolation and payment callbacks in staging.
 
 
-## Account security
-
-The **Sessions** page lists the current account's active sessions for the selected business. Users can revoke other sessions; raw session tokens are never returned by the API. Session revocations are recorded in the tenant-scoped Activity log.
