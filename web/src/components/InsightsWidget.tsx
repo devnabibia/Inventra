@@ -12,64 +12,8 @@ const money = (value: number) =>
   new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 })
     .format(Number.isFinite(value) ? value : 0);
 
-function useApiHealth(apiBase = '/api') {
-  const [status, setStatus] = useState<HealthState>('checking');
-  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    let inFlight = false;
-    const endpoint = apiBase.replace(/\/$/, '') + '/health';
-
-    const check = async () => {
-      if (!active || inFlight) return;
-      if (!navigator.onLine) {
-        setStatus('offline');
-        setCheckedAt(new Date());
-        return;
-      }
-      inFlight = true;
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 5000);
-      try {
-        const response = await fetch(endpoint, {
-          method: 'GET',
-          cache: 'no-store',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        });
-        const payload: unknown = await response.json().catch(() => null);
-        const healthy = response.ok && typeof payload === 'object' && payload !== null
-          && 'status' in payload && payload.status === 'ok';
-        if (active) setStatus(healthy ? 'online' : 'degraded');
-      } catch {
-        if (active) setStatus('offline');
-      } finally {
-        window.clearTimeout(timeout);
-        inFlight = false;
-        if (active) setCheckedAt(new Date());
-      }
-    };
-
-    const handleOnline = () => { void check(); };
-    const handleOffline = () => { setStatus('offline'); setCheckedAt(new Date()); };
-    void check();
-    const interval = window.setInterval(() => { void check(); }, 30000);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, [apiBase]);
-
-  return { status, checkedAt };
-}
-
 export default function InsightsWidget({
-  todayRevenue, ordersToday, productCount, lowStockCount, apiBase = '/api',
+  todayRevenue, ordersToday, productCount, lowStockCount,
 }: InsightsProps) {
   const [expanded, setExpanded] = useState(false);
   const stockHealthy = lowStockCount === 0;
@@ -77,7 +21,7 @@ export default function InsightsWidget({
   return (
     <section className="react-insights panel" aria-label="Business operations summary">
       <div className="react-insights-copy">
-        <p>A quick read of your business activity and service connection.</p>
+        <p>A quick read of your business activity.</p>
       </div>
       <div className="react-insights-stats">
         <div><span>Revenue today</span><strong>{money(todayRevenue)}</strong></div>
