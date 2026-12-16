@@ -22,6 +22,10 @@ jobs:
           components: clippy
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+      - name: Audit Rust dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Unit tests (database tests run in the PostgreSQL workflow)
