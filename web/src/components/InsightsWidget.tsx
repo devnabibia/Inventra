@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 export interface InsightsProps {
   todayRevenue: number;
@@ -7,8 +7,6 @@ export interface InsightsProps {
   lowStockCount: number;
   apiBase?: string;
 }
-
-type HealthState = 'checking' | 'online' | 'degraded' | 'offline';
 
 const money = (value: number) =>
   new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 })
@@ -70,18 +68,10 @@ function useApiHealth(apiBase = '/api') {
   return { status, checkedAt };
 }
 
-const healthCopy: Record<HealthState, string> = {
-  checking: 'Checking API connection',
-  online: 'API connection healthy',
-  degraded: 'API responded with an issue',
-  offline: 'API is unreachable',
-};
-
 export default function InsightsWidget({
   todayRevenue, ordersToday, productCount, lowStockCount, apiBase = '/api',
 }: InsightsProps) {
   const [expanded, setExpanded] = useState(false);
-  const { status: apiStatus, checkedAt } = useApiHealth(apiBase);
   const stockHealthy = lowStockCount === 0;
 
   return (
@@ -97,15 +87,9 @@ export default function InsightsWidget({
       </div>
       <div className="react-insights-footer">
         <div className="react-health-group" aria-live="polite">
-          <span className={'pulse-status api-' + apiStatus}>
-            <i aria-hidden="true" />{healthCopy[apiStatus]}
-          </span>
           <span className={'pulse-status ' + (stockHealthy ? 'healthy' : 'warning')}>
             <i aria-hidden="true" />
             {stockHealthy ? 'Stock levels look healthy' : lowStockCount + ' item' + (lowStockCount === 1 ? '' : 's') + ' need attention'}
-          </span>
-          <span className="react-health-checked">
-            {checkedAt ? 'Checked ' + checkedAt.toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : 'Waiting for first check'}
           </span>
         </div>
         <button type="button" className="text-button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>
@@ -114,7 +98,7 @@ export default function InsightsWidget({
       </div>
       {expanded && (
         <p className="react-insights-detail">
-          API availability is checked every 30 seconds with a five-second timeout. Revenue and orders use completed sales recorded today. Product and stock figures reflect the latest data loaded in TouchIn. A failed health check does not interrupt checkout or change stored sales.
+          Revenue and orders use completed sales recorded today. Product and stock figures reflect the latest data loaded in Inventra.
         </p>
       )}
     </section>
