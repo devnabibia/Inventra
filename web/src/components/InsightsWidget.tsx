@@ -85,10 +85,8 @@ export default function InsightsWidget({
   const stockHealthy = lowStockCount === 0;
 
   return (
-    <section className="react-insights panel" aria-labelledby="react-insights-title">
+    <section className="react-insights panel" aria-label="Business operations summary">
       <div className="react-insights-copy">
-        <span className="react-insights-kicker">REACT + TYPESCRIPT</span>
-        <h3 id="react-insights-title">Operations pulse</h3>
         <p>A quick read of your business activity and service connection.</p>
       </div>
       <div className="react-insights-stats">
