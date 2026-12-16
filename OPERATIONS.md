@@ -11,21 +11,13 @@ Before the first run, add these repository Actions secrets under **Settings → 
 
 The workflow fails clearly if either secret is missing. Backups are encrypted with AES-256 before upload. Only the encrypted artifact is retained by GitHub Actions; the temporary plaintext dump and passphrase file are removed from the runner.
 
-### Restore test
+### Automated restore verification
 
-Download an encrypted artifact from the workflow run, then decrypt and restore it to a separate, empty recovery database first:
+Every scheduled or manual backup run restores the newly created encrypted dump into a disposable PostgreSQL 16 database on the GitHub Actions runner. The job fails if decryption or SQL restore fails, or if no public base tables are restored. The disposable database is not the production database. This verifies that the artifact is decryptable and structurally restorable, but it does not prove that every business record is correct.
 
-```bash
-# Supply the backup-only passphrase from your password manager.
-echo "$BACKUP_ENCRYPTION_KEY" > backup-passphrase
-chmod 600 backup-passphrase
-gpg --batch --quiet --decrypt --passphrase-file backup-passphrase touchin-postgres.dump.gz.gpg | gunzip -c | psql --set ON_ERROR_STOP=1 "$RECOVERY_DATABASE_URL"
-rm -f backup-passphrase
-```
+Periodically perform a separate recovery exercise against an empty, isolated recovery database. Verify expected tenants, products, stock and sales records before considering the backup fully validated. Never test a restore against the live production database. Keep the passphrase out of shell history and logs.
 
-Use a separate, empty recovery database and confirm the restore completed without SQL errors. Verify the expected tenant, product, stock and sales records before considering the backup usable. Never test a restore against the live production database. Keep the passphrase out of shell history and logs.
-
-**Important:** this workflow stores 30 days of encrypted backup artifacts in GitHub Actions. It is not a point-in-time recovery system. For stronger production resilience, enable provider-managed PostgreSQL point-in-time recovery as well and periodically test a restore. GitHub Actions scheduled runs can be delayed by GitHub; use the manual workflow run to validate setup immediately.
+**Important:** this workflow stores 30 days of encrypted backup artifacts in GitHub Actions. It is not a point-in-time recovery system. For stronger production resilience, enable provider-managed PostgreSQL point-in-time recovery as well and periodically test a full recovery. GitHub Actions scheduled runs can be delayed by GitHub; use the manual workflow run to validate setup immediately.
 
 ## Application health and monitoring
 
@@ -76,5 +68,3 @@ k6 run loadtest/inventra-read.js
 The script refuses known production hostnames unless `ALLOW_PRODUCTION_LOAD_TEST=true` is explicitly set. Do not set that override without a maintenance window, approval, and a plan to protect customer traffic. The scenario is read-only; it does not create sales, charge M-Pesa/card payments, or mutate stock.
 
 Run at 100, 250, 500 and 1,000 VUs before making a capacity claim. Record p50/p95/p99 latency, request rate, error rate, Render CPU/memory, instance count, database active connections, and pool usage count/duration. Afterward, verify database health and data integrity. A passing read-only test is necessary but not sufficient for checkout capacity: separately validate concurrent stock deduction, idempotent sale retries, tenant isolation and payment callbacks in staging.
-
-
