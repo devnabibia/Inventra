@@ -8,16 +8,6 @@
 
   const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
   const POS_APP_URL = (import.meta.env.VITE_POS_APP_URL || 'https://point-of-sale-ji8k.onrender.com').replace(/\/$/, '');
-  const POS_APP_ORIGIN = new URL(POS_APP_URL).origin;
-  let posFrame;
-  function sendPosAuth() {
-    if (!token || !posFrame?.contentWindow) return;
-    posFrame.contentWindow.postMessage({ type: 'INVENTRA_AUTH', token }, POS_APP_ORIGIN);
-  }
-  function handlePosMessage(event) {
-    if (event.origin !== POS_APP_ORIGIN || event.source !== posFrame?.contentWindow) return;
-    if (event.data?.type === 'POS_READY') sendPosAuth();
-  }
   const money = (value = 0) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 }).format(Number(value) || 0);
   const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   // Business-day calculations must use the device's local calendar, not UTC.
@@ -1217,14 +1207,12 @@
     }
     const onlineHandler = () => syncOfflineSales();
     window.addEventListener('online', onlineHandler);
-    window.addEventListener('message', handlePosMessage);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (token) {
       loadPlatformAccess().then(loadMemberships).then(loadPaymentConfig).then(refreshData).then(loadStockTransfers).then(loadCurrentShift).then(loadFinance).then(refreshOfflineQueue).then(syncOfflineSales);
     }
     return () => {
       window.removeEventListener('online', onlineHandler);
-      window.removeEventListener('message', handlePosMessage);
     };
   });
 </script>
@@ -1573,10 +1561,8 @@
         {:else if view === 'pos'}
           <section class="panel" style="padding:0;overflow:hidden">
             <iframe
-              bind:this={posFrame}
               title="Inventra Point of Sale"
               src={POS_APP_URL}
-              onload={sendPosAuth}
               class="rust-pos-frame"
               allow="camera"
               referrerpolicy="strict-origin-when-cross-origin"
