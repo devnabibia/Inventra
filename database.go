@@ -194,6 +194,12 @@ func openRuntimeDB(path string) (*database, error) {
 			db.Close()
 			return nil, fmt.Errorf("connect PostgreSQL: %w", err)
 		}
+		// Shift totals and reports filter payments by tenant and cashier shift.
+		// Add the index here so existing PostgreSQL databases receive it too.
+		if _, err := db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_sale_payments_shift ON sale_payments(tenant_id, cashier_shift_id)"); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("ensure cashier shift payment index: %w", err)
+		}
 		return &database{DB: db, dialect: "postgres"}, nil
 	}
 	db, err := openDB(path)
