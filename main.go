@@ -297,6 +297,24 @@ func (s *Server) routes() http.Handler {
 
 // ---------------------------------------------------------------- middleware
 
+// isPOSIntegrationRoute deliberately limits machine credentials to the POS
+// catalogue, cashier-shift, payment and sales read/checkout endpoints.
+func isPOSIntegrationRoute(method, path string) bool {
+	if method == http.MethodGet {
+		if path == "/integrations/pos/catalog" || path == "/settings/tax" ||
+			path == "/pos/shifts/current" || path == "/sales" ||
+			path == "/reports/sales-summary" { return true }
+			if strings.HasPrefix(path, "/pos/idempotency/") || strings.HasPrefix(path, "/payments/") { return true }
+			if strings.HasPrefix(path, "/sales/") && !strings.Contains(strings.TrimPrefix(path, "/sales/"), "/") { return true }
+	}
+	if method == http.MethodPost {
+		if path == "/pos/shifts" || path == "/sales" || path == "/payments/mpesa/stkpush" { return true }
+		if strings.HasPrefix(path, "/pos/shifts/") && strings.HasSuffix(path, "/close") { return true }
+	}
+	return false
+}
+
+
 type requestIdentityKey struct{}
 
 func tenantIDFromRequest(r *http.Request) int64 {
@@ -354,6 +372,24 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 		if r.URL.Path == "/health" || strings.HasPrefix(r.URL.Path, "/auth/") ||
 			strings.HasPrefix(r.URL.Path, "/payments/mpesa/callback/") || r.URL.Path == "/payments/stripe/webhook" {
 			next.ServeHTTP(w, r)
+			return
+		}
+
+		// A dedicated POS machine credential is accepted only for the narrow
+		// read/checkout surface. It is never exposed to the browser.
+		posKey := strings.TrimSpace(os.Getenv("POS_INTEGRATION_KEY"))
+		if posKey != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-POS-Integration-Key")), []byte(posKey)) == 1 {
+			if !isPOSIntegrationRoute(r.Method, r.URL.Path) {
+				_ = writeJSON(w, http.StatusForbidden, map[string]string{"error":"route is not available to the POS integration"})
+				return
+			}
+			tenantID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("POS_INTEGRATION_TENANT_ID")), 10, 64)
+			if err != nil || tenantID < 1 {
+				_ = writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"POS integration tenant is not configured"})
+				return
+			}
+			ctx := context.WithValue(r.Context(), requestIdentityKey{}, authIdentity{UserID: 0, TenantID: tenantID, Email: "pos-terminal@service", FullName: "POS Terminal", Role: "staff"})
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 
