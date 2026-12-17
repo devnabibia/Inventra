@@ -870,10 +870,13 @@
   async function loadCurrentShift() {
     try {
       const result = await api('/pos/shifts/current');
+      // The current-shift response already includes payment totals and expected cash.
+      // Keep the cashier panel independent of the heavier transaction report query.
       posShift = result?.shift || null;
-      shiftReport = posShift ? await api(`/pos/shifts/${posShift.id}/report`) : null;
-      const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
-      await saveSnapshot(user?.tenant_id, { ...cachedSnapshot, posShift });
+      shiftReport = null;
+      loadSnapshot(user?.tenant_id).then(cachedSnapshot =>
+        saveSnapshot(user?.tenant_id, { ...cachedSnapshot, posShift })
+      ).catch(() => {});
     } catch (err) {
       const cachedSnapshot = await loadSnapshot(user?.tenant_id).catch(() => null);
       posShift = cachedSnapshot?.posShift || null;
