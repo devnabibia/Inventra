@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS sale_payments (
  amount_cents INTEGER NOT NULL CHECK(amount_cents > 0), reference TEXT, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments(tenant_id,sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_payments_shift ON sale_payments(tenant_id,cashier_shift_id);
 CREATE TABLE IF NOT EXISTS payment_intents (
  id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL,
  provider TEXT NOT NULL CHECK(provider IN ('mpesa','card')),
