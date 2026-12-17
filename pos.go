@@ -69,7 +69,7 @@ func (s *Server) openCashierShift(w http.ResponseWriter, r *http.Request) error 
 	if err := decode(w, r, &in); err != nil { return err }
 	if in.BranchID <= 0 || !validMoney(in.OpeningFloat) { return errf(http.StatusUnprocessableEntity, "branch_id and a non-negative opening_float are required") }
 	userID := cashierUserID(r)
-	if userID <= 0 { return errf(http.StatusUnauthorized, "a signed-in cashier account is required") }
+	if userID < 0 { return errf(http.StatusUnauthorized, "a valid cashier identity is required") }
 	var shiftID int64
 	err := withTx(s.db, func(tx dbtx) error {
 		if _, err := activeBranch(tx, in.BranchID, tenantIDFromRequest(r)); err != nil { return err }
