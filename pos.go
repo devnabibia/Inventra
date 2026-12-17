@@ -98,7 +98,7 @@ func (s *Server) openCashierShift(w http.ResponseWriter, r *http.Request) error 
 
 func (s *Server) currentCashierShift(w http.ResponseWriter, r *http.Request) error {
 	userID := cashierUserID(r)
-	if userID <= 0 { return errf(http.StatusUnauthorized, "a signed-in cashier account is required") }
+	if userID < 0 { return errf(http.StatusUnauthorized, "a valid cashier identity is required") }
 	shift, err := scanCashierShift(s.db.QueryRow(`SELECT `+shiftCols+` FROM cashier_shifts WHERE tenant_id = ? AND user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1`, tenantIDFromRequest(r), userID))
 	if errors.Is(err, sql.ErrNoRows) { return writeJSON(w, http.StatusOK, map[string]any{"shift": nil}) }
 	if err != nil { return err }
