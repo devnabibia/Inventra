@@ -384,9 +384,14 @@ func (s *Server) authMW(next http.Handler) http.Handler {
 				_ = writeJSON(w, http.StatusForbidden, map[string]string{"error":"route is not available to the POS integration"})
 				return
 			}
-			tenantID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("POS_INTEGRATION_TENANT_ID")), 10, 64)
-			if err != nil || tenantID < 1 {
-				_ = writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"POS integration tenant is not configured"})
+			branchID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("POS_INTEGRATION_BRANCH_ID")), 10, 64)
+			if err != nil || branchID < 1 {
+				_ = writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"POS integration branch is not configured"})
+				return
+			}
+			var tenantID int64
+			if err := s.db.QueryRow("SELECT tenant_id FROM branches WHERE id = ? AND is_active = 1", branchID).Scan(&tenantID); err != nil || tenantID < 1 {
+				_ = writeJSON(w, http.StatusForbidden, map[string]string{"error":"configured POS branch is unavailable"})
 				return
 			}
 			ctx := context.WithValue(r.Context(), requestIdentityKey{}, authIdentity{UserID: 0, TenantID: tenantID, Email: "pos-terminal@service", FullName: "POS Terminal", Role: "staff"})
